@@ -1,0 +1,2144 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GHub 変換ツール — .ghub化</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: #17181a; color: #d4d4d8; min-height: 100vh;
+    font-family: "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", sans-serif;
+    font-size: 14px; line-height: 1.6;
+  }
+  button, input { font: inherit; color: inherit; }
+  button {
+    background: #2b2c31; border: 1px solid #141518; border-radius: 3px;
+    padding: 7px 16px; cursor: pointer; color: #e4e4e7;
+  }
+  button:hover:not(:disabled) { background: #3a3b41; }
+  button:disabled { opacity: .45; cursor: default; }
+  input[type="text"] {
+    background: #141518; border: 1px solid #0e0f10; border-radius: 3px;
+    padding: 6px 9px; width: 100%;
+  }
+  input:focus { outline: 1px solid #ff7a1a; outline-offset: -1px; }
+
+  #toolbar {
+    display: flex; align-items: center; gap: 9px; padding: 0 14px; height: 44px;
+    background: #212226; border-bottom: 1px solid #0e0f10;
+  }
+  #toolbar .mark {
+    width: 24px; height: 24px; flex: none; display: flex; align-items: center; justify-content: center;
+    background: #ff7a1a; color: #fff; font-weight: bold; border-radius: 3px; font-size: 14px;
+  }
+  #toolbar .appname { color: #f4f4f5; font-size: 14px; }
+  #toolbar .sub { color: #83838b; font-size: 12px; margin-left: auto; }
+
+  main { max-width: 680px; margin: 0 auto; padding: 36px 18px 56px; }
+  h1 { font-size: 20px; font-weight: 600; color: #f4f4f5; margin: 0 0 6px; }
+  .lead { color: #9c9ca3; margin: 0 0 26px; }
+
+  #drop {
+    border: 1.5px dashed #3a3b41; border-radius: 6px; background: #1c1d20;
+    padding: 44px 20px; text-align: center; transition: border-color .12s, background .12s;
+  }
+  #drop.over { border-color: #ff7a1a; background: #26221e; }
+  #drop .big { color: #e4e4e7; font-size: 15px; margin-bottom: 4px; }
+  #drop .small { color: #83838b; font-size: 12.5px; margin-bottom: 20px; }
+  #drop .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+  .note { color: #83838b; font-size: 12.5px; margin-top: 16px; }
+  .note b { color: #a8a8b0; font-weight: 600; }
+
+  #result, #error {
+    margin-top: 24px; border: 1px solid #0e0f10; border-radius: 6px;
+    background: #212226; padding: 18px 20px; display: none;
+  }
+  #error { border-color: #5a2b22; background: #2a1f1d; color: #f0b8a8; }
+  #result.show, #error.show { display: block; }
+  #result h2 { font-size: 14px; margin: 0 0 14px; color: #f4f4f5; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 118px 1fr; row-gap: 9px; column-gap: 14px; align-items: center; }
+  .grid .k { color: #83838b; font-size: 12.5px; }
+  .grid .v { color: #e4e4e7; word-break: break-all; }
+  .grid .v .pct { color: #ff9a4d; }
+  #downloadBtn {
+    margin-top: 18px; background: #ff7a1a; border-color: #cc5f0e; color: #fff;
+    font-weight: bold; padding: 9px 22px;
+  }
+  #downloadBtn:hover:not(:disabled) { background: #ff8a3d; }
+  #status { color: #9c9ca3; font-size: 12.5px; margin-left: 12px; }
+</style>
+</head>
+<body>
+<header id="toolbar">
+  <span class="mark">G</span>
+  <span class="appname">GHub 変換ツール</span>
+  <span class="sub">.ghub 第4版バイナリ</span>
+</header>
+
+<main>
+  <h1>ゲームを .ghub に変換</h1>
+  <p class="lead">他の形式で作ったゲームを、G-HUBの公式パッケージ形式 .ghub に包みます。この画面の中だけで変換するので、ファイルはどこにも送られません。</p>
+
+  <div id="drop">
+    <div class="big">ここにドラッグ＆ドロップ</div>
+    <div class="small">単一HTML / HTMLフォルダ / PlayCanvas書き出し / それらのzip</div>
+    <div class="row">
+      <button id="pickFiles" type="button">ファイルを選ぶ</button>
+      <button id="pickFolder" type="button">フォルダを選ぶ</button>
+    </div>
+  </div>
+  <input id="fileInput" type="file" multiple accept=".html,.htm,.zip" hidden>
+  <input id="folderInput" type="file" webkitdirectory hidden>
+
+  <p class="note"><b>変換できるもの:</b> 単一HTML、index.html入りのHTMLフォルダ、PlayCanvasで書き出したフォルダ、それらを固めたzip（無圧縮とdeflate）。<br>
+  <b>変換できないもの:</b> Godotの書き出し（.pck / .wasm）、UnityのWeb書き出し。選ぶと理由が出ます。変換したゲームは遊ぶ専用で、編集はできません。</p>
+
+  <section id="error" role="alert"></section>
+
+  <section id="result">
+    <h2>変換結果</h2>
+    <div class="grid">
+      <span class="k">ゲーム名</span>
+      <span class="v"><input id="gameName" type="text" maxlength="80"></span>
+      <span class="k">種類</span>
+      <span class="v" id="kindOut">—</span>
+      <span class="k">ファイル数</span>
+      <span class="v" id="countOut">—</span>
+      <span class="k">大きさ</span>
+      <span class="v" id="sizeOut">—</span>
+    </div>
+    <button id="downloadBtn" type="button" disabled>.ghub をダウンロード</button>
+    <span id="status"></span>
+  </section>
+</main>
+
+<!-- embed:ghubpack.js -->
+<script>
+// .ghub パッケージ形式 第4版（バイナリ）の読み書き。
+// Godotの.pck / Unrealの.pak のような形: 固定ヘッダ＋チャンク表（索引）＋チャンク本体。
+// JSONにソースを詰め込む形ではない。素材は生バイナリ、シーンはバイナリ符号化、
+// スクリプトは変換済み（実行用）が主で、編集用ソースは別チャンク。
+// 仕様は GHUB-FORMAT.md。ブラウザでも Node でも使える。
+(function (global) {
+  "use strict";
+
+  var MAGIC = "GHUB";
+  var VERSION = 4;
+  var HEADER_SIZE = 32;
+  var FOOTER_SIZE = 16;
+  var INDEX_ENTRY_FIXED = 24;
+  var ALIGN = 8;
+  // 読み側の安全上限（G-HUB側はもっと厳しくしてよい。仕様書参照）
+  var LIMITS = {
+    maxChunks: 10000,
+    maxChunkRawBytes: 256 * 1024 * 1024,
+    maxTotalRawBytes: 512 * 1024 * 1024,
+    maxNameBytes: 1024,
+    maxManifestBytes: 1024 * 1024,
+  };
+  var FLAG_COMPRESSED = 1;
+  var FLAG_EDITABLE_SOURCE = 2;
+  var FLAG_WEB = 4;
+  var FLAG_THUMBNAIL = 8;
+  var COMP_NONE = 0;
+  var COMP_DEFLATE = 1; // zlib形式（RFC 1950）。CompressionStream("deflate")
+
+  // ---------- CRC32 ----------
+  var crcTable = null;
+  function crc32(bytes) {
+    if (!crcTable) {
+      crcTable = new Int32Array(256);
+      for (var n = 0; n < 256; n++) {
+        var c = n;
+        for (var k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        crcTable[n] = c;
+      }
+    }
+    var crc = -1;
+    for (var i = 0; i < bytes.length; i++) {
+      crc = (crc >>> 8) ^ crcTable[(crc ^ bytes[i]) & 0xff];
+    }
+    return (crc ^ -1) >>> 0;
+  }
+
+  // ---------- 文字・バイト変換 ----------
+  var encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+  var decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8", { fatal: true }) : null;
+  function utf8Encode(text) {
+    if (encoder) return encoder.encode(String(text));
+    var s = unescape(encodeURIComponent(String(text)));
+    var out = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+  function utf8Decode(bytes) {
+    if (decoder) return decoder.decode(bytes);
+    var s = "";
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return decodeURIComponent(escape(s));
+  }
+  function toBytes(value) {
+    if (value instanceof Uint8Array) return value;
+    if (typeof ArrayBuffer !== "undefined" && value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView && ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+    if (typeof value === "string") return utf8Encode(value);
+    throw new Error("バイト列にできない値です");
+  }
+  function base64ToBytes(b64) {
+    var clean = String(b64).replace(/\s/g, "");
+    if (typeof Buffer !== "undefined") return new Uint8Array(Buffer.from(clean, "base64"));
+    var bin = atob(clean);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function bytesToBase64(bytes) {
+    if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
+    var s = "";
+    var CH = 0x8000;
+    for (var i = 0; i < bytes.length; i += CH) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    }
+    return btoa(s);
+  }
+  // "data:image/png;base64,...." → { mime, bytes }。data URLでなければ null。
+  function parseDataUrl(text) {
+    if (typeof text !== "string") return null;
+    var m = /^data:([^;,]*)(;base64)?,([\s\S]*)$/.exec(text);
+    if (!m) return null;
+    var mime = m[1] || "application/octet-stream";
+    if (m[2]) return { mime: mime, bytes: base64ToBytes(m[3]) };
+    return { mime: mime, bytes: utf8Encode(decodeURIComponent(m[3])) };
+  }
+  function makeDataUrl(mime, bytes) {
+    return "data:" + (mime || "application/octet-stream") + ";base64," + bytesToBase64(bytes);
+  }
+  var MIME_BY_EXT = {
+    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+    webp: "image/webp", svg: "image/svg+xml", glb: "model/gltf-binary",
+    gltf: "model/gltf+json", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg",
+    html: "text/html", htm: "text/html", js: "text/javascript", mjs: "text/javascript",
+    css: "text/css", json: "application/json", txt: "text/plain", wasm: "application/wasm",
+  };
+  function mimeForName(name) {
+    var m = /\.([a-z0-9]+)$/i.exec(name || "");
+    return (m && MIME_BY_EXT[m[1].toLowerCase()]) || "application/octet-stream";
+  }
+
+  // ---------- 圧縮（deflate / zlib形式） ----------
+  function nodeZlib() {
+    if (typeof require !== "undefined") {
+      try { return require("node:zlib"); } catch (e) { /* ブラウザ */ }
+    }
+    return null;
+  }
+  function streamThrough(stream, bytes) {
+    return new Promise(function (resolve, reject) {
+      var writer = stream.writable.getWriter();
+      var reader = stream.readable.getReader();
+      var parts = [];
+      var total = 0;
+      function pump() {
+        reader.read().then(function (r) {
+          if (r.done) {
+            var out = new Uint8Array(total);
+            var pos = 0;
+            parts.forEach(function (p) { out.set(p, pos); pos += p.length; });
+            resolve(out);
+            return;
+          }
+          parts.push(r.value);
+          total += r.value.length;
+          pump();
+        }, reject);
+      }
+      pump();
+      writer.write(bytes).then(function () { return writer.close(); }, reject);
+    });
+  }
+  // 圧縮できなければ null（無圧縮で格納する）
+  function deflate(bytes) {
+    var zlib = nodeZlib();
+    if (zlib) {
+      try { return Promise.resolve(new Uint8Array(zlib.deflateSync(bytes, { level: 9 }))); }
+      catch (e) { return Promise.resolve(null); }
+    }
+    if (typeof CompressionStream !== "undefined") {
+      try { return streamThrough(new CompressionStream("deflate"), bytes).catch(function () { return null; }); }
+      catch (e) { return Promise.resolve(null); }
+    }
+    return Promise.resolve(null);
+  }
+  function inflate(bytes, expectedLength) {
+    var zlib = nodeZlib();
+    if (zlib) {
+      return Promise.resolve().then(function () {
+        var out = new Uint8Array(zlib.inflateSync(bytes));
+        if (expectedLength !== undefined && out.length !== expectedLength) {
+          throw new Error("展開後の長さが合いません");
+        }
+        return out;
+      });
+    }
+    if (typeof DecompressionStream !== "undefined") {
+      return streamThrough(new DecompressionStream("deflate"), bytes).then(function (out) {
+        if (expectedLength !== undefined && out.length !== expectedLength) {
+          throw new Error("展開後の長さが合いません");
+        }
+        return out;
+      });
+    }
+    return Promise.reject(new Error("この環境では圧縮された .ghub を展開できません（DecompressionStream がありません）"));
+  }
+
+  // ---------- シーン等のバイナリ符号化 ----------
+  // JSONで表せる値を、型タグ付きのバイナリにする。文字列の繰り返しは圧縮が効く。
+  // タグ: 0=null 1=false 2=true 3=整数(varint zigzag) 4=小数(float64 LE)
+  //       5=文字列(u32長+UTF-8) 6=配列(u32個数+要素) 7=オブジェクト(u32個数+キー文字列+値)
+  function encodeValue(value) {
+    var parts = [];
+    var total = 0;
+    function push(bytes) { parts.push(bytes); total += bytes.length; }
+    function pushByte(b) { push(new Uint8Array([b])); }
+    function pushU32(n) {
+      var b = new Uint8Array(4);
+      new DataView(b.buffer).setUint32(0, n, true);
+      push(b);
+    }
+    function pushVarint(n) {
+      // zigzag: 負数も正の varint に
+      var zz = n >= 0 ? n * 2 : -n * 2 - 1;
+      var bytes = [];
+      do {
+        var b = zz % 128;
+        zz = Math.floor(zz / 128);
+        if (zz > 0) b += 128;
+        bytes.push(b);
+      } while (zz > 0);
+      push(new Uint8Array(bytes));
+    }
+    function write(v) {
+      if (v === null || v === undefined) { pushByte(0); return; }
+      if (v === false) { pushByte(1); return; }
+      if (v === true) { pushByte(2); return; }
+      if (typeof v === "number") {
+        if (Number.isSafeInteger(v)) { pushByte(3); pushVarint(v); }
+        else {
+          pushByte(4);
+          var b = new Uint8Array(8);
+          new DataView(b.buffer).setFloat64(0, v, true);
+          push(b);
+        }
+        return;
+      }
+      if (typeof v === "string") {
+        var s = utf8Encode(v);
+        pushByte(5); pushU32(s.length); push(s);
+        return;
+      }
+      if (Array.isArray(v)) {
+        pushByte(6); pushU32(v.length);
+        v.forEach(write);
+        return;
+      }
+      if (typeof v === "object") {
+        var keys = Object.keys(v).filter(function (k) { return v[k] !== undefined; });
+        pushByte(7); pushU32(keys.length);
+        keys.forEach(function (k) {
+          var kb = utf8Encode(k);
+          pushU32(kb.length); push(kb);
+          write(v[k]);
+        });
+        return;
+      }
+      pushByte(0);
+    }
+    write(value);
+    var out = new Uint8Array(total);
+    var pos = 0;
+    parts.forEach(function (p) { out.set(p, pos); pos += p.length; });
+    return out;
+  }
+
+  function decodeValue(bytes) {
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var pos = 0;
+    var depth = 0;
+    function need(n) {
+      if (pos + n > bytes.length) throw new Error("シーンのデータが途中で切れています");
+    }
+    function readU32() { need(4); var n = view.getUint32(pos, true); pos += 4; return n; }
+    function readString() {
+      var len = readU32();
+      need(len);
+      var s = utf8Decode(bytes.subarray(pos, pos + len));
+      pos += len;
+      return s;
+    }
+    function read() {
+      if (++depth > 200) throw new Error("シーンのデータが深すぎます");
+      need(1);
+      var tag = bytes[pos++];
+      var result;
+      if (tag === 0) result = null;
+      else if (tag === 1) result = false;
+      else if (tag === 2) result = true;
+      else if (tag === 3) {
+        var zz = 0, shift = 1, b;
+        do {
+          need(1);
+          b = bytes[pos++];
+          zz += (b & 127) * shift;
+          shift *= 128;
+          if (shift > Math.pow(2, 56)) throw new Error("シーンの数値が大きすぎます");
+        } while (b & 128);
+        result = zz % 2 === 0 ? zz / 2 : -(zz + 1) / 2;
+      } else if (tag === 4) {
+        need(8);
+        result = view.getFloat64(pos, true);
+        pos += 8;
+      } else if (tag === 5) {
+        result = readString();
+      } else if (tag === 6) {
+        var count = readU32();
+        if (count > 1000000) throw new Error("シーンの要素が多すぎます");
+        result = [];
+        for (var i = 0; i < count; i++) result.push(read());
+      } else if (tag === 7) {
+        var n = readU32();
+        if (n > 100000) throw new Error("シーンの項目が多すぎます");
+        result = {};
+        for (var j = 0; j < n; j++) {
+          var key = readString();
+          if (key === "__proto__" || key === "constructor" || key === "prototype") {
+            throw new Error("シーンに使えない項目名があります: " + key);
+          }
+          result[key] = read();
+        }
+      } else {
+        throw new Error("シーンのデータ形式が分かりません（タグ " + tag + "）");
+      }
+      depth--;
+      return result;
+    }
+    var value = read();
+    if (pos !== bytes.length) throw new Error("シーンのデータに余分なバイトがあります");
+    return value;
+  }
+
+  // ---------- 名前の安全確認 ----------
+  // チャンク名はパッケージ内の相対パス。外へ出る名前は受け付けない。
+  function checkChunkName(name) {
+    if (!name || typeof name !== "string") throw new Error("チャンク名がありません");
+    if (utf8Encode(name).length > LIMITS.maxNameBytes) throw new Error("チャンク名が長すぎます: " + name);
+    if (name[0] === "/" || name.indexOf("\\") >= 0 || name.indexOf("\0") >= 0) {
+      throw new Error("使えないチャンク名です: " + name);
+    }
+    var segments = name.split("/");
+    for (var i = 0; i < segments.length; i++) {
+      if (segments[i] === ".." || segments[i] === ".") {
+        throw new Error("使えないチャンク名です: " + name);
+      }
+    }
+  }
+
+  function alignUp(n) { return Math.ceil(n / ALIGN) * ALIGN; }
+
+  // ---------- 書き出し ----------
+  // chunks: [{ type:"MANI", name:"manifest", data:Uint8Array, compress:false }, ...]
+  // 先頭チャンクは MANI（目録、無圧縮）でなければならない。
+  // 戻り値: Promise<Uint8Array>
+  function pack(chunks, flags) {
+    if (!chunks || !chunks.length || chunks[0].type !== "MANI") {
+      return Promise.reject(new Error("先頭チャンクは目録（MANI）でなければなりません"));
+    }
+    if (chunks.length > LIMITS.maxChunks) {
+      return Promise.reject(new Error("チャンクが多すぎます"));
+    }
+    var seen = {};
+    var prepared = chunks.map(function (c) {
+      if (!/^[A-Z0-9]{4}$/.test(c.type)) throw new Error("チャンク種類が不正です: " + c.type);
+      checkChunkName(c.name);
+      var key = c.type + "\n" + c.name;
+      if (seen[key]) throw new Error("同じチャンクが重なっています: " + c.type + " " + c.name);
+      seen[key] = true;
+      var raw = toBytes(c.data);
+      if (raw.length > LIMITS.maxChunkRawBytes) throw new Error("チャンクが大きすぎます: " + c.name);
+      return { type: c.type, name: c.name, raw: raw, wantCompress: c.compress !== false && c.type !== "MANI" };
+    });
+
+    return Promise.all(prepared.map(function (c) {
+      if (!c.wantCompress || c.raw.length < 64) {
+        c.stored = c.raw; c.compression = COMP_NONE;
+        return null;
+      }
+      return deflate(c.raw).then(function (compressed) {
+        if (compressed && compressed.length < c.raw.length) {
+          c.stored = compressed; c.compression = COMP_DEFLATE;
+        } else {
+          c.stored = c.raw; c.compression = COMP_NONE;
+        }
+      });
+    })).then(function () {
+      var indexLength = 0;
+      prepared.forEach(function (c) {
+        c.nameBytes = utf8Encode(c.name);
+        c.crc = crc32(c.raw);
+        indexLength += INDEX_ENTRY_FIXED + c.nameBytes.length;
+      });
+      var offset = alignUp(HEADER_SIZE + indexLength);
+      prepared.forEach(function (c) {
+        c.offset = offset;
+        offset += alignUp(c.stored.length);
+      });
+      var totalLength = offset + FOOTER_SIZE;
+      var out = new Uint8Array(totalLength);
+      var view = new DataView(out.buffer);
+
+      var anyCompressed = prepared.some(function (c) { return c.compression !== COMP_NONE; });
+      var headerFlags = (flags || 0) | (anyCompressed ? FLAG_COMPRESSED : 0);
+
+      // ヘッダ（32バイト）
+      out.set(utf8Encode(MAGIC), 0);
+      view.setUint16(4, VERSION, true);
+      view.setUint16(6, HEADER_SIZE, true);
+      view.setUint32(8, headerFlags, true);
+      view.setUint32(12, prepared.length, true);
+      view.setUint32(16, HEADER_SIZE, true); // チャンク表の位置
+      view.setUint32(20, indexLength, true); // チャンク表の長さ
+      view.setUint32(24, prepared[0].offset, true); // 目録チャンクの位置
+      view.setUint32(28, prepared[0].stored.length, true); // 目録チャンクの長さ（無圧縮）
+
+      // チャンク表
+      var p = HEADER_SIZE;
+      prepared.forEach(function (c) {
+        out.set(utf8Encode(c.type), p);
+        view.setUint16(p + 4, c.nameBytes.length, true);
+        out[p + 6] = 0; // チャンク個別フラグ（将来用、今は0）
+        out[p + 7] = c.compression;
+        view.setUint32(p + 8, c.offset, true);
+        view.setUint32(p + 12, c.stored.length, true);
+        view.setUint32(p + 16, c.raw.length, true);
+        view.setUint32(p + 20, c.crc, true);
+        out.set(c.nameBytes, p + INDEX_ENTRY_FIXED);
+        p += INDEX_ENTRY_FIXED + c.nameBytes.length;
+      });
+      var indexCrc = crc32(out.subarray(HEADER_SIZE, HEADER_SIZE + indexLength));
+
+      // チャンク本体
+      prepared.forEach(function (c) { out.set(c.stored, c.offset); });
+
+      // フッター（16バイト）: 途中で切れたファイルの検出用
+      var f = totalLength - FOOTER_SIZE;
+      out.set(utf8Encode("GHUB"), f);
+      view.setUint32(f + 4, totalLength, true);
+      view.setUint32(f + 8, indexCrc, true);
+      view.setUint32(f + 12, 0, true);
+      return out;
+    });
+  }
+
+  // ---------- 読み込み（ヘッダ＋チャンク表だけ。同期） ----------
+  function isBinaryGhub(bytes) {
+    return bytes && bytes.length >= 4 &&
+      bytes[0] === 0x47 && bytes[1] === 0x48 && bytes[2] === 0x55 && bytes[3] === 0x42; // GHUB
+  }
+
+  function parseIndex(bytes) {
+    bytes = toBytes(bytes);
+    if (!isBinaryGhub(bytes)) throw new Error("これは .ghub ファイルではありません（先頭が GHUB ではありません）");
+    if (bytes.length < HEADER_SIZE + FOOTER_SIZE) throw new Error(".ghub ファイルが短すぎます（壊れています）");
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    var version = view.getUint16(4, true);
+    if (version !== VERSION) {
+      throw new Error(version > VERSION
+        ? "この .ghub は新しい形式（第" + version + "版）です。エンジンを新しくしてください"
+        : "この .ghub の版（第" + version + "版）は読めません");
+    }
+    var headerSize = view.getUint16(6, true);
+    if (headerSize < HEADER_SIZE || headerSize > bytes.length) throw new Error(".ghub のヘッダが壊れています");
+    var flags = view.getUint32(8, true);
+    var chunkCount = view.getUint32(12, true);
+    var indexOffset = view.getUint32(16, true);
+    var indexLength = view.getUint32(20, true);
+    var manifestOffset = view.getUint32(24, true);
+    var manifestLength = view.getUint32(28, true);
+    if (chunkCount < 1 || chunkCount > LIMITS.maxChunks) throw new Error(".ghub のチャンク数が不正です");
+    if (indexOffset < headerSize || indexOffset + indexLength > bytes.length) {
+      throw new Error(".ghub のチャンク表がファイルの外を指しています（壊れています）");
+    }
+
+    // フッター確認（書き出し側は必ず付ける）
+    var f = bytes.length - FOOTER_SIZE;
+    if (!(bytes[f] === 0x47 && bytes[f + 1] === 0x48 && bytes[f + 2] === 0x55 && bytes[f + 3] === 0x42)) {
+      throw new Error(".ghub の末尾がありません（途中で切れたか、壊れています）");
+    }
+    if (view.getUint32(f + 4, true) !== bytes.length) {
+      throw new Error(".ghub の長さが合いません（途中で切れたか、改変されています）");
+    }
+    if (view.getUint32(f + 8, true) !== crc32(bytes.subarray(indexOffset, indexOffset + indexLength))) {
+      throw new Error(".ghub のチャンク表が改変されています（検証値が合いません）");
+    }
+
+    var chunks = [];
+    var seen = {};
+    var totalRaw = 0;
+    var p = indexOffset;
+    var indexEnd = indexOffset + indexLength;
+    for (var i = 0; i < chunkCount; i++) {
+      if (p + INDEX_ENTRY_FIXED > indexEnd) throw new Error(".ghub のチャンク表が途中で切れています");
+      var type = utf8Decode(bytes.subarray(p, p + 4));
+      if (!/^[A-Z0-9]{4}$/.test(type)) throw new Error(".ghub のチャンク種類が不正です");
+      var nameLength = view.getUint16(p + 4, true);
+      var compression = bytes[p + 7];
+      var offset = view.getUint32(p + 8, true);
+      var storedLength = view.getUint32(p + 12, true);
+      var rawLength = view.getUint32(p + 16, true);
+      var crc = view.getUint32(p + 20, true);
+      if (nameLength < 1 || nameLength > LIMITS.maxNameBytes) throw new Error(".ghub のチャンク名の長さが不正です");
+      if (p + INDEX_ENTRY_FIXED + nameLength > indexEnd) throw new Error(".ghub のチャンク表が途中で切れています");
+      var name = utf8Decode(bytes.subarray(p + INDEX_ENTRY_FIXED, p + INDEX_ENTRY_FIXED + nameLength));
+      checkChunkName(name);
+      var key = type + "\n" + name;
+      if (seen[key]) throw new Error(".ghub に同じチャンクが重なっています: " + type + " " + name);
+      seen[key] = true;
+      if (compression !== COMP_NONE && compression !== COMP_DEFLATE) {
+        throw new Error(".ghub の圧縮方式が分かりません: " + name);
+      }
+      if (rawLength > LIMITS.maxChunkRawBytes) throw new Error(".ghub のチャンクが大きすぎます: " + name);
+      totalRaw += rawLength;
+      if (totalRaw > LIMITS.maxTotalRawBytes) throw new Error(".ghub の中身が大きすぎます");
+      if (offset < indexEnd || offset + storedLength > bytes.length - FOOTER_SIZE) {
+        throw new Error(".ghub のチャンクがファイルの外を指しています: " + name);
+      }
+      if (compression === COMP_NONE && storedLength !== rawLength) {
+        throw new Error(".ghub のチャンク長が合いません: " + name);
+      }
+      chunks.push({
+        type: type, name: name, offset: offset,
+        storedLength: storedLength, rawLength: rawLength,
+        crc: crc, compression: compression,
+      });
+      p += INDEX_ENTRY_FIXED + nameLength;
+    }
+    if (p !== indexEnd) throw new Error(".ghub のチャンク表の長さが合いません");
+
+    var manifest = chunks[0];
+    if (!manifest || manifest.type !== "MANI") throw new Error(".ghub に目録チャンクがありません");
+    if (manifest.compression !== COMP_NONE) throw new Error(".ghub の目録は無圧縮でなければなりません");
+    if (manifest.offset !== manifestOffset || manifest.storedLength !== manifestLength) {
+      throw new Error(".ghub の目録の位置がヘッダと合いません（改変されています）");
+    }
+    if (manifest.rawLength > LIMITS.maxManifestBytes) throw new Error(".ghub の目録が大きすぎます");
+
+    return {
+      version: version, flags: flags, chunks: chunks,
+      manifestOffset: manifestOffset, manifestLength: manifestLength,
+    };
+  }
+
+  // 目録だけ読む（開かずにタイトル・サムネイル情報などが分かる）。同期。
+  function readManifest(bytes) {
+    bytes = toBytes(bytes);
+    var index = parseIndex(bytes);
+    var entry = index.chunks[0];
+    var raw = bytes.subarray(entry.offset, entry.offset + entry.storedLength);
+    if (crc32(raw) !== entry.crc) throw new Error(".ghub の目録が改変されています（検証値が合いません）");
+    var manifest;
+    try { manifest = JSON.parse(utf8Decode(raw)); }
+    catch (e) { throw new Error(".ghub の目録が読めません: " + e.message); }
+    if (!manifest || typeof manifest !== "object") throw new Error(".ghub の目録が不正です");
+    return { version: index.version, flags: index.flags, manifest: manifest, chunks: index.chunks };
+  }
+
+  // 全チャンクを展開して検証する。戻り値: Promise<{version,flags,manifest,chunks:Map-like}>
+  // chunks は "TYPE\nname" → {type,name,data:Uint8Array}
+  function unpack(bytes) {
+    bytes = toBytes(bytes);
+    var index;
+    try { index = parseIndex(bytes); }
+    catch (e) { return Promise.reject(e); }
+    return Promise.all(index.chunks.map(function (entry) {
+      var stored = bytes.subarray(entry.offset, entry.offset + entry.storedLength);
+      var expand = entry.compression === COMP_DEFLATE
+        ? inflate(stored, entry.rawLength)
+        : Promise.resolve(new Uint8Array(stored));
+      return expand.then(function (raw) {
+        if (raw.length !== entry.rawLength) {
+          throw new Error(".ghub のチャンク長が合いません: " + entry.name);
+        }
+        if (crc32(raw) !== entry.crc) {
+          throw new Error(".ghub の中身が壊れているか改変されています（検証値が合いません）: " + entry.type + " " + entry.name);
+        }
+        return { type: entry.type, name: entry.name, data: raw };
+      }, function (e) {
+        if (/DecompressionStream/.test(e.message)) throw e; // 環境の問題で、ファイルの壊れではない
+        throw new Error(".ghub の中身が壊れているか改変されています（展開できません）: " + entry.name + "（" + e.message + "）");
+      });
+    })).then(function (list) {
+      var map = {};
+      list.forEach(function (c) { map[c.type + "\n" + c.name] = c; });
+      var manifest;
+      try { manifest = JSON.parse(utf8Decode(map["MANI\n" + list[0].name].data)); }
+      catch (e) { throw new Error(".ghub の目録が読めません: " + e.message); }
+      return { version: index.version, flags: index.flags, manifest: manifest, chunks: map, list: list };
+    });
+  }
+
+  var api = {
+    VERSION: VERSION,
+    LIMITS: LIMITS,
+    FLAG_COMPRESSED: FLAG_COMPRESSED,
+    FLAG_EDITABLE_SOURCE: FLAG_EDITABLE_SOURCE,
+    FLAG_WEB: FLAG_WEB,
+    FLAG_THUMBNAIL: FLAG_THUMBNAIL,
+    crc32: crc32,
+    utf8Encode: utf8Encode,
+    utf8Decode: utf8Decode,
+    toBytes: toBytes,
+    parseDataUrl: parseDataUrl,
+    makeDataUrl: makeDataUrl,
+    mimeForName: mimeForName,
+    encodeValue: encodeValue,
+    decodeValue: decodeValue,
+    pack: pack,
+    parseIndex: parseIndex,
+    readManifest: readManifest,
+    unpack: unpack,
+    isBinaryGhub: isBinaryGhub,
+  };
+  global.GHubPack = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
+<!-- /embed:ghubpack.js -->
+<!-- embed:runtime.js -->
+<script>
+// ゲームの実行部分。描画は画面側がやる。ここは動きと当たり判定だけ。
+// ブラウザでも Node でも使える。
+(function (global) {
+  "use strict";
+
+  function clone(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function overlaps(a, b) {
+    if (a.visible === false || b.visible === false) return false;
+    // 3D: x/z は中心、y は下端。大きさは scale（なければ w）で見る。
+    if (a.z !== undefined || b.z !== undefined) {
+      var aw = a.scale || a.w || 1, bw = b.scale || b.w || 1;
+      var ah = a.scale || a.h || 1, bh = b.scale || b.h || 1;
+      return (
+        Math.abs(a.x - b.x) < (aw + bw) / 2 &&
+        Math.abs((a.z || 0) - (b.z || 0)) < (aw + bw) / 2 &&
+        a.y < b.y + bh &&
+        a.y + ah > b.y
+      );
+    }
+    return (
+      a.x < b.x + b.w &&
+      a.x + a.w > b.x &&
+      a.y < b.y + b.h &&
+      a.y + a.h > b.y
+    );
+  }
+
+  function sceneKind(project) {
+    return project.scene && project.scene.kind === "3d" ? "3d" : "2d";
+  }
+
+  // .ghub は G-HUB のパッケージファイル。今の書き出しは第4版バイナリ
+  // （ヘッダ＋チャンク表＋チャンク本体。ghubpack.js / GHUB-FORMAT.md）。
+  // 素材は生バイナリ、シーンはバイナリ符号化、スクリプトは変換済みが主で
+  // 編集用ソースは別チャンク。JSONに全部詰める形ではない。
+  // 第1〜3版のJSON .ghub も読み込みだけは今まで通りできる。
+  // serializeProject / deserializeProject は旧JSON形式の読み書きで、
+  // ブラウザ内保存と旧ファイル読み込み用。.ghub 書き出しは exportProject。
+  function manifestForNative(project) {
+    var scenes = [{ kind: sceneKind(project), objects: (project.objects || []).length }];
+    if (project.sceneStates) {
+      ["2d", "3d"].forEach(function (k) {
+        var st = project.sceneStates[k];
+        if (st && k !== sceneKind(project)) {
+          scenes.push({ kind: k, objects: (st.objects || []).length });
+        }
+      });
+    }
+    return {
+      name: project.name || "わたしのゲーム",
+      kind: "ghub-game",
+      scenes: scenes,
+      scripts: project.script ? [{ name: "GHubScript", bytes: project.script.length }] : [],
+      assets: Object.keys(project.assets || {}).sort().map(function (n) {
+        return { name: n, type: (project.assets[n] && project.assets[n].type) || "image" };
+      }),
+      settings: { width: project.scene.width, height: project.scene.height, mode: project.scene.mode || null,
+        bounds: project.scene.bounds || null, winScore: project.scene.winScore || null },
+    };
+  }
+
+  // 旧JSON形式（第3版）の中身を作る。ブラウザ内保存用で、.ghub 書き出しではない。
+  function serializeProject(project) {
+    if (project.web) {
+      // 変換したWebゲームは、パッケージの形のまま書き出す
+      return JSON.stringify(
+        {
+          format: "ghub",
+          version: 3,
+          package: {
+            name: project.name || "変換したゲーム",
+            kind: project.web.kind || "html-game",
+            source: project.web.source || "HTMLゲームから変換",
+          },
+          manifest: {
+            name: project.name || "変換したゲーム",
+            kind: project.web.kind || "html-game",
+            entry: project.web.entry,
+            files: Object.keys(project.web.files || {}).sort().map(function (p) {
+              return { path: p, bytes: String(project.web.files[p]).length };
+            }),
+          },
+          web: { entry: project.web.entry, files: project.web.files },
+        },
+        null,
+        2
+      );
+    }
+    return JSON.stringify(
+      {
+        format: "ghub",
+        version: 3,
+        package: { name: project.name || "わたしのゲーム", kind: "ghub-game", source: "GHub Engineで作成" },
+        manifest: manifestForNative(project),
+        name: project.name || "わたしのゲーム",
+        scene: {
+          kind: sceneKind(project),
+          mode: project.scene.mode || null,
+          width: project.scene.width,
+          height: project.scene.height,
+          bounds: project.scene.bounds || null,
+          winScore: project.scene.winScore || null,
+          difficulty: project.scene.difficulty || null,
+        },
+        // 2Dと3D、両方のシーンを保つ（切り替えても消えない）
+        sceneStates: project.sceneStates || null,
+        objects: project.objects,
+        script: project.script,
+        assets: project.assets,
+      },
+      null,
+      2
+    );
+  }
+
+  function deserializeProject(text) {
+    var data = JSON.parse(text);
+    if (data.format !== "ghub") throw new Error("これは .ghub ファイルではありません");
+    if (data.web && data.web.files) {
+      // 変換したWebゲームのパッケージ
+      return {
+        name: (data.package && data.package.name) || data.name || "変換したゲーム",
+        scene: { kind: "2d", mode: "web", width: 960, height: 540 },
+        sceneStates: null,
+        objects: [],
+        script: "",
+        assets: {},
+        web: {
+          entry: data.web.entry,
+          files: data.web.files,
+          kind: (data.package && data.package.kind) || "html-game",
+          source: (data.package && data.package.source) || "",
+        },
+      };
+    }
+    var scene = data.scene || { width: 640, height: 400 };
+    // 古い .ghub（種類が書かれていないもの）は2Dとして読む
+    scene.kind = scene.kind === "3d" ? "3d" : "2d";
+    if (scene.mode !== "fps") scene.mode = null;
+    scene.width = scene.width || 640;
+    scene.height = scene.height || 400;
+    scene.bounds = scene.bounds || null;
+    scene.winScore = scene.winScore || null;
+    scene.difficulty = scene.difficulty || null;
+    return {
+      name: data.name || (data.package && data.package.name) || "わたしのゲーム",
+      // 投稿情報が入った古い .ghub も、その部分を無視して読める
+      scene: scene,
+      sceneStates: data.sceneStates || null,
+      objects: data.objects || [],
+      script: data.script || "",
+      assets: data.assets || {},
+    };
+  }
+
+  function packApi() {
+    var pack = global.GHubPack ||
+      (typeof require !== "undefined" ? require("./ghubpack.js") : null);
+    if (!pack) throw new Error(".ghub パッケージ部品（ghubpack.js）が読み込まれていません");
+    return pack;
+  }
+  function transpileApi() {
+    var t = (global.GHubScript && global.GHubScript.transpile) ||
+      (typeof require !== "undefined" ? require("./ghubscript.js").transpile : null);
+    if (!t) throw new Error("GHubScript 変換が読み込まれていません");
+    return t;
+  }
+
+  // プロジェクトを .ghub 第4版バイナリに書き出す。戻り値: Promise<Uint8Array>
+  // チャンク: MANI目録 / SCENシーン(バイナリ) / SCPT変換済みスクリプト /
+  // GSRC編集用ソース / ASST素材(生バイナリ) / THMBサムネイル / WEBF変換ゲームのファイル
+  function exportProject(project) {
+    var pack = packApi();
+    var chunks = [];
+    var flags = 0;
+    var name = project.name || (project.web ? "変換したゲーム" : "わたしのゲーム");
+
+    // サムネイル（明示されたものだけ。無ければ目録に null と書く）
+    var thumb = null;
+    var thumbData = project.thumbnail || project.coverData || null;
+    if (thumbData) {
+      var parsedThumb = pack.parseDataUrl(thumbData);
+      if (parsedThumb) {
+        var ext = parsedThumb.mime === "image/jpeg" ? "jpg" : parsedThumb.mime === "image/webp" ? "webp" : "png";
+        thumb = { chunk: "THMB", name: "cover." + ext, mime: parsedThumb.mime, bytes: parsedThumb.bytes.length };
+        chunks.push({ type: "THMB", name: thumb.name, data: parsedThumb.bytes, compress: false });
+        flags |= pack.FLAG_THUMBNAIL;
+      }
+    }
+
+    if (project.web) {
+      flags |= pack.FLAG_WEB;
+      var webFiles = project.web.files || {};
+      var fileInfos = Object.keys(webFiles).sort().map(function (path) {
+        var value = webFiles[path];
+        var dataUrl = typeof value === "string" ? pack.parseDataUrl(value) : null;
+        var bytes, encoding, mime;
+        if (dataUrl) {
+          bytes = dataUrl.bytes; encoding = "binary"; mime = dataUrl.mime;
+        } else if (typeof value === "string") {
+          bytes = pack.utf8Encode(value); encoding = "text"; mime = pack.mimeForName(path);
+        } else {
+          bytes = pack.toBytes(value); encoding = "binary"; mime = pack.mimeForName(path);
+        }
+        chunks.push({ type: "WEBF", name: path, data: bytes });
+        return { path: path, bytes: bytes.length, mime: mime, encoding: encoding };
+      });
+      var webManifest = {
+        format: "ghub", version: 4,
+        name: name, title: name,
+        kind: project.web.kind || "html-game",
+        source: project.web.source || "HTMLゲームから変換",
+        entry: project.web.entry,
+        thumbnail: thumb,
+        scenes: [], scripts: [], assets: [],
+        files: fileInfos,
+        settings: null,
+      };
+      chunks.unshift({ type: "MANI", name: "manifest", data: pack.utf8Encode(JSON.stringify(webManifest)), compress: false });
+      return pack.pack(chunks, flags);
+    }
+
+    var transpile = transpileApi();
+    var activeKind = sceneKind(project);
+    // シーン状態（2D/3D両方）。無い側は作らない。アクティブ側は project 本体が正。
+    var states = {};
+    if (project.sceneStates) {
+      ["2d", "3d"].forEach(function (k) {
+        if (project.sceneStates[k]) states[k] = project.sceneStates[k];
+      });
+    }
+    states[activeKind] = { objects: project.objects || [], script: project.script || "" };
+
+    var sceneInfos = [];
+    var scriptInfos = [];
+    ["2d", "3d"].forEach(function (k) {
+      var st = states[k];
+      if (!st) return;
+      var objects = st.objects || [];
+      var source = st.script || "";
+      var scenePayload = { kind: k, objects: objects };
+      if (k === activeKind) {
+        scenePayload.scene = {
+          kind: activeKind,
+          mode: project.scene.mode || null,
+          width: project.scene.width,
+          height: project.scene.height,
+          bounds: project.scene.bounds || null,
+          winScore: project.scene.winScore || null,
+          difficulty: project.scene.difficulty || null,
+        };
+      }
+      chunks.push({ type: "SCEN", name: k, data: pack.encodeValue(scenePayload) });
+      sceneInfos.push({ kind: k, objects: objects.length, chunk: "SCEN", name: k });
+
+      var compiled;
+      try { compiled = transpile(source); }
+      catch (e) { throw new Error("スクリプトを変換できないため書き出せません（" + k + "）: " + e.message); }
+      chunks.push({ type: "SCPT", name: k, data: pack.utf8Encode(compiled) });
+      chunks.push({ type: "GSRC", name: k, data: pack.utf8Encode(source) });
+      flags |= pack.FLAG_EDITABLE_SOURCE;
+      scriptInfos.push({
+        scene: k, chunk: "SCPT", sourceChunk: "GSRC",
+        sourceBytes: pack.utf8Encode(source).length,
+        sourceCrc32: pack.crc32(pack.utf8Encode(source)),
+      });
+    });
+
+    var assetInfos = Object.keys(project.assets || {}).sort().map(function (assetName) {
+      var asset = project.assets[assetName] || {};
+      var dataUrl = typeof asset.data === "string" ? pack.parseDataUrl(asset.data) : null;
+      var bytes, encoding, mime;
+      if (dataUrl) {
+        bytes = dataUrl.bytes; encoding = "binary"; mime = dataUrl.mime;
+      } else if (typeof asset.data === "string") {
+        bytes = pack.utf8Encode(asset.data); encoding = "text"; mime = pack.mimeForName(assetName);
+      } else if (asset.data) {
+        bytes = pack.toBytes(asset.data); encoding = "binary"; mime = pack.mimeForName(assetName);
+      } else {
+        bytes = new Uint8Array(0); encoding = "binary"; mime = pack.mimeForName(assetName);
+      }
+      chunks.push({ type: "ASST", name: assetName, data: bytes });
+      return {
+        name: assetName, type: asset.type || "image", mime: mime,
+        bytes: bytes.length, encoding: encoding, chunk: "ASST",
+      };
+    });
+
+    var manifest = {
+      format: "ghub", version: 4,
+      name: name, title: name,
+      kind: "ghub-game",
+      source: "GHub Engineで作成",
+      entry: activeKind,
+      thumbnail: thumb,
+      scenes: sceneInfos,
+      scripts: scriptInfos,
+      assets: assetInfos,
+      files: [],
+      settings: {
+        width: project.scene.width, height: project.scene.height,
+        mode: project.scene.mode || null,
+        bounds: project.scene.bounds || null,
+        winScore: project.scene.winScore || null,
+        difficulty: project.scene.difficulty || null,
+      },
+    };
+    chunks.unshift({ type: "MANI", name: "manifest", data: pack.utf8Encode(JSON.stringify(manifest)), compress: false });
+    return pack.pack(chunks, flags);
+  }
+
+  // .ghub を読み込む。第4版バイナリと第1〜3版JSONの両対応。
+  // 入力: Uint8Array / ArrayBuffer / 文字列。戻り値: Promise<project>
+  function importProject(input) {
+    var pack = packApi();
+    if (typeof input === "string") {
+      return Promise.resolve().then(function () { return deserializeProject(input); });
+    }
+    var bytes = pack.toBytes(input);
+    if (!pack.isBinaryGhub(bytes)) {
+      // 旧JSON形式（第1〜3版）
+      return Promise.resolve().then(function () { return deserializeProject(pack.utf8Decode(bytes)); });
+    }
+    return pack.unpack(bytes).then(function (pkg) {
+      var manifest = pkg.manifest;
+      function chunkData(type, chunkName) {
+        var c = pkg.chunks[type + "\n" + chunkName];
+        return c ? c.data : null;
+      }
+      var thumbData = null;
+      if (manifest.thumbnail && manifest.thumbnail.name) {
+        var thumbBytes = chunkData("THMB", manifest.thumbnail.name);
+        if (thumbBytes) thumbData = pack.makeDataUrl(manifest.thumbnail.mime, thumbBytes);
+      }
+
+      if (manifest.kind !== "ghub-game") {
+        // 変換したWebゲーム
+        var files = {};
+        (manifest.files || []).forEach(function (info) {
+          var data = chunkData("WEBF", info.path);
+          if (!data) throw new Error(".ghub にファイルが入っていません: " + info.path);
+          files[info.path] = info.encoding === "text"
+            ? pack.utf8Decode(data)
+            : pack.makeDataUrl(info.mime || pack.mimeForName(info.path), data);
+        });
+        // 目録に無いWEBFチャンクも拾う（目録と中身のずれに強く）
+        pkg.list.forEach(function (c) {
+          if (c.type === "WEBF" && !(c.name in files)) {
+            files[c.name] = pack.makeDataUrl(pack.mimeForName(c.name), c.data);
+          }
+        });
+        if (!manifest.entry || !files[manifest.entry]) {
+          throw new Error(".ghub の入口ファイルが入っていません: " + manifest.entry);
+        }
+        return {
+          name: manifest.name || "変換したゲーム",
+          scene: { kind: "2d", mode: "web", width: 960, height: 540 },
+          sceneStates: null,
+          objects: [],
+          script: "",
+          assets: {},
+          thumbnail: thumbData,
+          web: {
+            entry: manifest.entry,
+            files: files,
+            kind: manifest.kind || "html-game",
+            source: manifest.source || "",
+          },
+        };
+      }
+
+      var activeKind = manifest.entry === "3d" ? "3d" : "2d";
+      var sceneStates = {};
+      var compiledScripts = {};
+      var activeScene = null;
+      (manifest.scenes || []).forEach(function (info) {
+        var sceneBytes = chunkData("SCEN", info.name || info.kind);
+        if (!sceneBytes) throw new Error(".ghub にシーンが入っていません: " + info.kind);
+        var payload = pack.decodeValue(sceneBytes);
+        var sourceBytes = chunkData("GSRC", info.kind);
+        var source = sourceBytes ? pack.utf8Decode(sourceBytes) : "";
+        var compiledBytes = chunkData("SCPT", info.kind);
+        if (compiledBytes) {
+          // 変換済みスクリプトは、編集用ソースと一致するときだけ実行に使う
+          var scriptInfo = (manifest.scripts || []).filter(function (s) { return s.scene === info.kind; })[0];
+          if (!scriptInfo || scriptInfo.sourceCrc32 === pack.crc32(pack.utf8Encode(source))) {
+            compiledScripts[info.kind] = pack.utf8Decode(compiledBytes);
+          }
+        }
+        sceneStates[info.kind] = { objects: payload.objects || [], script: source };
+        if (info.kind === activeKind && payload.scene) activeScene = payload.scene;
+      });
+      if (!sceneStates[activeKind]) {
+        throw new Error(".ghub に開くシーン（" + activeKind + "）が入っていません");
+      }
+      var scene = activeScene || {
+        kind: activeKind,
+        mode: manifest.settings && manifest.settings.mode,
+        width: (manifest.settings && manifest.settings.width) || 640,
+        height: (manifest.settings && manifest.settings.height) || 400,
+        bounds: manifest.settings && manifest.settings.bounds,
+        winScore: manifest.settings && manifest.settings.winScore,
+        difficulty: manifest.settings && manifest.settings.difficulty,
+      };
+      scene.kind = activeKind;
+      if (scene.mode !== "fps") scene.mode = null;
+      scene.width = scene.width || 640;
+      scene.height = scene.height || 400;
+      scene.bounds = scene.bounds || null;
+      scene.winScore = scene.winScore || null;
+      scene.difficulty = scene.difficulty || null;
+
+      var assets = {};
+      (manifest.assets || []).forEach(function (info) {
+        var data = chunkData("ASST", info.name);
+        if (!data) throw new Error(".ghub に素材が入っていません: " + info.name);
+        assets[info.name] = {
+          type: info.type || "image",
+          data: info.encoding === "text"
+            ? pack.utf8Decode(data)
+            : pack.makeDataUrl(info.mime || pack.mimeForName(info.name), data),
+        };
+      });
+
+      var activeState = sceneStates[activeKind];
+      return {
+        name: manifest.name || "わたしのゲーム",
+        scene: scene,
+        sceneStates: sceneStates,
+        objects: activeState.objects,
+        script: activeState.script,
+        // 実行は変換済みスクリプトを使う（ソースを直したら変換し直す）
+        compiledScript: compiledScripts[activeKind] || null,
+        compiledScripts: compiledScripts,
+        compiledSource: activeState.script,
+        assets: assets,
+        thumbnail: thumbData,
+      };
+    });
+  }
+
+  // project から遊べるゲームを作る。opts.onSound があれば効果音のときに呼ぶ。
+  function createGame(project, opts) {
+    opts = opts || {};
+    var transpile =
+      (global.GHubScript && global.GHubScript.transpile) ||
+      (typeof require !== "undefined" ? require("./ghubscript.js").transpile : null);
+    if (!transpile) throw new Error("GHubScript 変換が読み込まれていません");
+
+    var objects = clone(project.objects || []);
+    var onUpdate = [];
+    var onStart = [];
+    var onTouch = [];
+    var exports_ = {};
+    var currentKeys = {};
+    var activeTouches = {};
+    var nextId = 1000;
+    var fpsWanted = !!(project.scene && project.scene.mode === "fps");
+    var arena = null;
+
+    function wrapOne(obj) {
+      var w = { __one: obj, name: obj.name, asset: obj.asset };
+      ["x", "y", "z", "w", "h", "d", "scale", "rotY", "visible", "role", "hp", "maxHp", "team", "difficulty", "shape"].forEach(function (prop) {
+        Object.defineProperty(w, prop, {
+          get: function () { return obj[prop]; },
+          set: function (v) { obj[prop] = v; },
+          enumerable: true,
+        });
+      });
+      return w;
+    }
+
+    function matching(assetName) {
+      var base = assetName.replace(/\.[^.]+$/, "");
+      return objects.filter(function (o) {
+        return o.asset === assetName || o.name === base || o.name === assetName;
+      });
+    }
+
+    // load("coin.png") は、その素材を使っている置いたもの全部を指す。
+    // x や y は最初の1つ。触れたときは、触れた相手そのものが渡る。
+    function load(assetName) {
+      var found = matching(assetName);
+      if (!found.length) {
+        var is3d = sceneKind(project) === "3d";
+        var obj = is3d
+          ? {
+              id: "obj" + nextId++,
+              name: assetName.replace(/\.[^.]+$/, ""),
+              asset: assetName,
+              x: 0, y: 0, z: 0, w: 1, h: 1, d: 1, scale: 1, rotY: 0,
+              visible: true,
+            }
+          : {
+              id: "obj" + nextId++,
+              name: assetName.replace(/\.[^.]+$/, ""),
+              asset: assetName,
+              x: project.scene.width / 2 - 24,
+              y: project.scene.height / 2 - 24,
+              w: 48,
+              h: 48,
+              visible: true,
+            };
+        objects.push(obj);
+        found = [obj];
+      }
+      var group = { __group: assetName, name: found[0].name, asset: assetName };
+      ["x", "y", "z", "w", "h", "d", "scale", "rotY", "visible", "role", "hp", "maxHp", "team", "difficulty", "shape"].forEach(function (prop) {
+        Object.defineProperty(group, prop, {
+          get: function () {
+            var list = matching(assetName);
+            var first = list.filter(function (o) { return o.visible !== false; })[0] || list[0];
+            return first ? first[prop] : 0;
+          },
+          set: function (v) {
+            var list = matching(assetName);
+            if (list[0]) list[0][prop] = v;
+          },
+          enumerable: true,
+        });
+      });
+      return group;
+    }
+
+    function expand(value) {
+      if (!value) return [];
+      if (value.__one) return [value.__one];
+      if (value.__group) return matching(value.__group);
+      return [];
+    }
+
+    function hide(value) {
+      expand(value).forEach(function (o) { o.visible = false; });
+    }
+    function show(value) {
+      expand(value).forEach(function (o) { o.visible = true; });
+    }
+    function key(name) {
+      return !!currentKeys[name];
+    }
+    function sound() {
+      if (opts.onSound) opts.onSound();
+    }
+    function random(min, max) {
+      return min + Math.random() * (max - min);
+    }
+    // 一人称シューターの入口。置いたものに役割を付ける。
+    function setRole(value, role) {
+      expand(value).forEach(function (o) { o.role = role; });
+    }
+    function firstPerson(value, team) {
+      if (value) {
+        setRole(value, "player");
+        if (team) expand(value).forEach(function (o) { o.team = team; });
+      }
+      fpsWanted = true;
+    }
+    function makeBot(value, team, difficulty) {
+      expand(value).forEach(function (o) {
+        o.role = "bot";
+        if (team) o.team = team;
+        if (difficulty) o.difficulty = difficulty;
+      });
+    }
+    function makeWall(value) {
+      expand(value).forEach(function (o) { o.role = "wall"; o.fitBox = true; });
+    }
+    function makeRamp(value) {
+      expand(value).forEach(function (o) { o.role = "wall"; o.fitBox = true; o.shape = "ramp"; });
+    }
+    function makeSpawn(value, team) {
+      expand(value).forEach(function (o) {
+        o.role = "spawn";
+        if (team) o.team = team;
+      });
+    }
+
+    // .ghub から読んだ変換済みスクリプトが今のソースと一致すれば、それを実行する。
+    // ソースを直した後は一致しなくなるので、変換し直す。
+    var js = (project.compiledScript && project.compiledSource === (project.script || ""))
+      ? project.compiledScript
+      : transpile(project.script || "");
+    var run = new Function(
+      "load", "key", "hide", "show", "sound", "random",
+      "firstPerson", "makeBot", "makeWall", "makeRamp", "makeSpawn",
+      "__onUpdate", "__onStart", "__onTouch", "__setExports",
+      js
+    );
+    run(load, key, hide, show, sound, random, firstPerson, makeBot, makeWall, makeRamp, makeSpawn,
+      onUpdate, onStart, onTouch, function (e) {
+        exports_ = e;
+      });
+    onStart.forEach(function (fn) { fn(); });
+
+    if (fpsWanted) {
+      var fpsApi = global.GHubFPS ||
+        (typeof require !== "undefined" ? require("./fps.js") : null);
+      if (!fpsApi) throw new Error("一人称の部品（fps.js）が読み込まれていません");
+      arena = fpsApi.createArena(objects, {
+        bounds: opts.bounds || (project.scene && project.scene.bounds) || 13,
+        winScore: opts.winScore || (project.scene && project.scene.winScore) || 0,
+        difficulty: opts.difficulty || (project.scene && project.scene.difficulty) || null,
+        mode: opts.fpsMode || "solo",
+        random: opts.random,
+        onEvent: opts.onFpsEvent,
+      });
+    }
+
+    function step(keys, input) {
+      currentKeys = keys || {};
+      if (arena) {
+        input = input || {};
+        arena.step({
+          forward: !!(input.forward || currentKeys.up),
+          back: !!(input.back || currentKeys.down),
+          left: !!(input.left || currentKeys.left),
+          right: !!(input.right || currentKeys.right),
+          jump: !!(input.jump || currentKeys.space),
+          run: !!(input.run || currentKeys.run),
+          fire: !!(input.fire || currentKeys.fire),
+          ads: !!(input.ads || currentKeys.ads),
+          crouch: !!(input.crouch || currentKeys.crouch),
+          weapon1: !!(input.weapon1 || currentKeys.weapon1),
+          weapon2: !!(input.weapon2 || currentKeys.weapon2),
+          weaponNext: !!(input.weaponNext || currentKeys.weaponNext),
+          restart: !!(input.restart || currentKeys.restart),
+          reload: !!(input.reload || currentKeys.reload),
+          yaw: input.yaw,
+          pitch: input.pitch,
+        }, input.dt);
+      }
+      onUpdate.forEach(function (fn) { fn(); });
+      onTouch.forEach(function (handler, hi) {
+        var listA = expand(handler.getA());
+        var listB = expand(handler.getB());
+        listA.forEach(function (a) {
+          listB.forEach(function (b) {
+            if (a === b) return;
+            var pairKey = hi + ":" + a.id + ":" + b.id;
+            if (overlaps(a, b)) {
+              if (!activeTouches[pairKey]) {
+                activeTouches[pairKey] = true;
+                handler.fn(wrapOne(a), wrapOne(b));
+              }
+            } else {
+              delete activeTouches[pairKey];
+            }
+          });
+        });
+      });
+    }
+
+    return {
+      objects: objects,
+      step: step,
+      getScore: function () {
+        return exports_.score ? exports_.score() : null;
+      },
+      getVar: function (name) {
+        return exports_[name] ? exports_[name]() : undefined;
+      },
+      arena: arena,
+      isFPS: function () { return !!arena; },
+    };
+  }
+
+  var api = {
+    createGame: createGame,
+    serializeProject: serializeProject,
+    deserializeProject: deserializeProject,
+    exportProject: exportProject,
+    importProject: importProject,
+    overlaps: overlaps,
+  };
+  global.GHubRuntime = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
+<!-- /embed:runtime.js -->
+<!-- embed:convert.js -->
+<script>
+// いろんな形式のゲームを .ghub パッケージに変換する部品。
+// ブラウザでも Node でも使える。
+//
+// .ghub は G-HUB のパッケージファイル。今の書き出しは第4版バイナリ
+// （ヘッダ＋チャンク表＋チャンク本体。ghubpack.js / GHUB-FORMAT.md）。
+// 変換したゲームのファイル群も、base64文字列ではなく生バイナリのチャンクで入る。
+// 第1〜3版のJSON .ghub も読み込みだけはできる。
+//
+// 変換できるもの:
+//   - HTMLゲーム: 単一HTML、または index.html を含むフォルダ一式
+//   - PlayCanvasで書き出したゲーム: 書き出しフォルダ一式（HTMLとして包む）
+//   - 上記を固めた zip（無圧縮と deflate のみ展開できる。unzip / zipToGhub）
+// 変換できないもの（正直に出す）:
+//   - Godotの書き出し: .pck と .wasm をサーバー配信前提で読む作りのため、
+//     1ファイルに包んでそのまま遊ぶ形にはまだできない
+//   - UnityのWeb書き出し: 専用対応はしない（検出して理由を出して断る）
+//   - サーバー側の処理が要るゲーム、外部URLの素材に頼る部分はそのままでは動かない
+//
+// 独立ツール converter.html（ブラウザ）と convert-cli.mjs（Node）もこの部品を使う。
+(function (global) {
+  "use strict";
+
+  function ext(path) {
+    var m = /\.([a-z0-9]+)$/i.exec(path || "");
+    return m ? m[1].toLowerCase() : "";
+  }
+  function isText(path) {
+    return ["html", "htm", "js", "mjs", "css", "json", "svg", "txt", "xml"].indexOf(ext(path)) >= 0;
+  }
+  function baseName(path) {
+    return String(path || "").split("/").pop();
+  }
+  // フォルダで渡されたときの共通の頭を取り除く（game/index.html → index.html）
+  function stripCommonRoot(files) {
+    var paths = Object.keys(files);
+    if (!paths.length) return files;
+    var first = paths[0].split("/");
+    if (first.length < 2) return files;
+    var root = first[0] + "/";
+    if (!paths.every(function (p) { return p.indexOf(root) === 0; })) return files;
+    var out = {};
+    paths.forEach(function (p) { out[p.slice(root.length)] = files[p]; });
+    return out;
+  }
+
+  function textOf(files, p) {
+    return typeof files[p] === "string" ? files[p] : "";
+  }
+
+  function detectKind(files) {
+    var paths = Object.keys(files);
+    var joined = paths.join("\n").toLowerCase();
+    var hasWasm = paths.some(function (p) { return /\.wasm$/i.test(p); });
+    if (/\.pck(\n|$)/.test(joined) || paths.some(function (p) { return /godot/i.test(p); }) ||
+        (hasWasm && paths.some(function (p) {
+          return ext(p) === "html" && /godot/i.test(textOf(files, p));
+        }))) return "godot";
+    // UnityのWeb書き出し（専用対応はしない。検出して断るためだけに見る）
+    var unity =
+      paths.some(function (p) { return /\.unityweb$/i.test(p); }) ||
+      paths.some(function (p) { return /(^|\/)Build\/[^/]+\.(loader|framework)\.js$/i.test(p); }) ||
+      paths.some(function (p) { return /(^|\/)TemplateData\//i.test(p); }) ||
+      paths.some(function (p) {
+        return (ext(p) === "html" || ext(p) === "js") &&
+          /createUnityInstance|UnityLoader\.instantiate/.test(textOf(files, p));
+      });
+    if (unity) return "unity";
+    var playcanvas =
+      paths.some(function (p) { return /(^|\/)playcanvas[^/]*\.js$/i.test(p); }) ||
+      paths.some(function (p) { return /(^|\/)__settings__\.js$/i.test(p); }) ||
+      paths.some(function (p) {
+        return isText(p) && typeof files[p] === "string" &&
+          (files[p].indexOf("pc.Application") >= 0 || files[p].indexOf("PlayCanvas") >= 0) &&
+          ext(p) === "html";
+      });
+    return playcanvas ? "playcanvas-game" : "html-game";
+  }
+
+  function findEntry(files) {
+    var paths = Object.keys(files);
+    var htmls = paths.filter(function (p) { return ext(p) === "html" || ext(p) === "htm"; });
+    if (!htmls.length) return null;
+    var index = htmls.filter(function (p) { return baseName(p).toLowerCase() === "index.html"; });
+    index.sort(function (a, b) { return a.length - b.length; });
+    if (index.length) return index[0];
+    htmls.sort(function (a, b) { return a.length - b.length; });
+    return htmls[0];
+  }
+
+  var KIND_LABELS = {
+    "html-game": "HTMLゲーム",
+    "playcanvas-game": "PlayCanvasの書き出し",
+    "godot": "Godotの書き出し",
+    "unity": "UnityのWeb書き出し",
+  };
+
+  // ゲーム名: 指定 → 入口HTMLの <title> → 入口ファイル名 → 既定
+  function resolveName(files, entry, given) {
+    if (given) return given;
+    var html = entry ? textOf(files, entry) : "";
+    var m = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
+    if (m) {
+      var title = m[1]
+        .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+        .replace(/\s+/g, " ").trim();
+      if (title) return title.slice(0, 80);
+    }
+    var name = entry ? entry.replace(/\.[^.]+$/, "") : "";
+    if (!name || baseName(name).toLowerCase() === "index") return "変換したゲーム";
+    return baseName(name);
+  }
+
+  function byteLengthOf(value) {
+    if (typeof value === "string") {
+      if (value.indexOf("data:") === 0) {
+        var comma = value.indexOf(",");
+        var body = comma >= 0 ? value.slice(comma + 1) : "";
+        return /;base64/i.test(value.slice(0, comma)) ? Math.floor(body.length * 3 / 4) : body.length;
+      }
+      return typeof TextEncoder !== "undefined"
+        ? new TextEncoder().encode(value).length : value.length;
+    }
+    if (value && typeof value.length === "number") return value.length;
+    if (value && typeof value.byteLength === "number") return value.byteLength;
+    return 0;
+  }
+
+  // 変換前に「何を変換するか」を数字で出す（画面・コマンドの表示用）
+  function describeFiles(files, opts) {
+    opts = opts || {};
+    var stripped = stripCommonRoot(files || {});
+    var paths = Object.keys(stripped);
+    var kind = detectKind(stripped);
+    var entry = findEntry(stripped);
+    var total = 0;
+    paths.forEach(function (p) { total += byteLengthOf(stripped[p]); });
+    return {
+      kind: kind,
+      kindLabel: KIND_LABELS[kind] || kind,
+      name: resolveName(stripped, entry, opts.name),
+      entry: entry,
+      fileCount: paths.length,
+      totalBytes: total,
+    };
+  }
+
+  // files: { "index.html": "<html>…", "game.js": "…", "img/hero.png": Uint8Array }
+  // 文字のファイルは文字列、画像などは Uint8Array（data URL文字列でも可）で渡す。
+  // 戻り値は Promise<Uint8Array>（.ghub 第4版バイナリ）。
+  function htmlToGhub(opts) {
+    opts = opts || {};
+    var files = stripCommonRoot(opts.files || {});
+    var paths = Object.keys(files);
+    if (!paths.length) throw new Error("変換するファイルがありません");
+    var kind = detectKind(files);
+    if (kind === "godot") {
+      throw new Error(
+        "Godotの書き出しはまだ変換できません。.pckと.wasmをサーバーから配る前提の作りで、" +
+        "1つの.ghubに包んでそのまま遊ぶ形にできないためです。今はHTML／PlayCanvasの書き出しに対応しています。"
+      );
+    }
+    if (kind === "unity") {
+      throw new Error(
+        "UnityのWeb書き出しは変換できません。専用対応をしていないためです。" +
+        "今は単一HTML／HTMLフォルダ／PlayCanvasの書き出しに対応しています。"
+      );
+    }
+    var entry = findEntry(files);
+    if (!entry) throw new Error("HTMLファイルが見つかりません。index.htmlを含む形で渡してください");
+    var name = resolveName(files, entry, opts.name);
+    var runtime = global.GHubRuntime ||
+      (typeof require !== "undefined" ? require("./runtime.js") : null);
+    if (!runtime) throw new Error("実行部分（runtime.js）が読み込まれていません");
+    return runtime.exportProject({
+      name: name,
+      scene: { kind: "2d", mode: "web", width: 960, height: 540 },
+      objects: [], script: "", assets: {},
+      web: {
+        entry: entry,
+        files: files,
+        kind: kind,
+        source: kind === "playcanvas-game" ? "PlayCanvasの書き出しから変換" : "HTMLゲームから変換",
+      },
+    });
+  }
+
+  // .ghub の中身の目録だけを読む（開かずに何が入っているか分かる）
+  // 第4版バイナリ（Uint8Array）と第1〜3版JSON（文字列/バイト列）の両対応。同期。
+  function packageInfo(input) {
+    var pack = global.GHubPack ||
+      (typeof require !== "undefined" ? require("./ghubpack.js") : null);
+    if (pack && typeof input !== "string") {
+      var bytes = pack.toBytes(input);
+      if (pack.isBinaryGhub(bytes)) {
+        var read = pack.readManifest(bytes);
+        return {
+          version: read.version,
+          name: read.manifest.name,
+          kind: read.manifest.kind || "ghub-game",
+          manifest: read.manifest,
+          chunks: read.chunks,
+        };
+      }
+      input = pack.utf8Decode(bytes);
+    }
+    var data = JSON.parse(input);
+    if (data.format !== "ghub") throw new Error("これは .ghub ファイルではありません");
+    if (data.manifest) {
+      return {
+        version: data.version,
+        name: (data.package && data.package.name) || data.manifest.name || data.name,
+        kind: (data.package && data.package.kind) || data.manifest.kind || "ghub-game",
+        manifest: data.manifest,
+      };
+    }
+    // 古い形式（版1・2）: 中身から目録を作る
+    return {
+      version: data.version || 1,
+      name: data.name || "わたしのゲーム",
+      kind: "ghub-game",
+      manifest: {
+        name: data.name || "わたしのゲーム",
+        kind: "ghub-game",
+        scenes: [{ kind: (data.scene && data.scene.kind) || "2d", objects: (data.objects || []).length }],
+        scripts: data.script ? [{ name: "GHubScript", bytes: data.script.length }] : [],
+        assets: Object.keys(data.assets || {}).sort().map(function (n) {
+          return { name: n, type: (data.assets[n] && data.assets[n].type) || "image" };
+        }),
+      },
+    };
+  }
+
+  function resolvePath(fromDir, ref) {
+    if (/^(https?:)?\/\//i.test(ref) || ref.indexOf("data:") === 0 || ref[0] === "#") return null;
+    var clean = ref.split(/[?#]/)[0];
+    var parts = (fromDir ? fromDir.split("/") : []).concat(clean.split("/"));
+    var out = [];
+    parts.forEach(function (p) {
+      if (p === "..") out.pop();
+      else if (p && p !== ".") out.push(p);
+    });
+    return out.join("/");
+  }
+
+  // Webパッケージを、1枚のHTMLとして遊べる形に組み立てる。
+  // 同じパッケージ内の .js / .css / 画像への参照を、その場に埋め込む。
+  // 外部URLへの参照はそのまま残す（ネットが要る）。
+  function buildPlayableHtml(web) {
+    if (!web || !web.files || !web.files[web.entry]) {
+      throw new Error("遊べるHTMLがパッケージに入っていません");
+    }
+    var files = web.files;
+    var entryDir = web.entry.indexOf("/") >= 0 ? web.entry.slice(0, web.entry.lastIndexOf("/")) : "";
+    var html = String(files[web.entry]);
+
+    // scriptタグの src 参照 → 中身を埋め込む
+    html = html.replace(/<script([^>]*)\ssrc=["']([^"']+)["']([^>]*)>\s*<\/script>/gi,
+      function (m, pre, src) {
+        var path = resolvePath(entryDir, src);
+        if (!path || typeof files[path] !== "string" || files[path].indexOf("data:") === 0) return m;
+        return "<script>\n" + files[path].replace(/<\/script>/gi, "<\\/script>") + "\n<\/script>";
+      });
+    // <link rel="stylesheet" href="x.css"> → <style> に
+    html = html.replace(/<link([^>]*)\shref=["']([^"']+\.css)["']([^>]*)>/gi,
+      function (m, pre, href) {
+        var path = resolvePath(entryDir, href);
+        if (!path || typeof files[path] !== "string" || files[path].indexOf("data:") === 0) return m;
+        return "<style>\n" + files[path] + "\n</style>";
+      });
+    // src="img/x.png" など、data URLで入っている素材への参照を差し替える
+    html = html.replace(/\b(src|href)=["']([^"']+)["']/gi, function (m, attr, ref) {
+      var path = resolvePath(entryDir, ref);
+      if (!path || typeof files[path] !== "string" || files[path].indexOf("data:") !== 0) return m;
+      return attr + '="' + files[path] + '"';
+    });
+    return html;
+  }
+
+  // ---- zip展開（外部依存なし。無圧縮とdeflateだけ） ----
+  // ブラウザは DecompressionStream、Nodeは zlib を使う。
+  // bzip2 / LZMA / Zstandard 等の圧縮方式と暗号化zipは、正直に断る。
+
+  var CRC_TABLE = null;
+  function crc32(bytes) {
+    if (!CRC_TABLE) {
+      CRC_TABLE = [];
+      for (var n = 0; n < 256; n++) {
+        var c = n;
+        for (var k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        CRC_TABLE.push(c >>> 0);
+      }
+    }
+    var crc = 0xffffffff;
+    for (var i = 0; i < bytes.length; i++) {
+      crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function decodeText(bytes, encoding) {
+    if (typeof TextDecoder !== "undefined") {
+      try { return new TextDecoder(encoding || "utf-8").decode(bytes); } catch (e) { /* 下へ */ }
+    }
+    var s = "";
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    try { return decodeURIComponent(escape(s)); } catch (e) { return s; }
+  }
+
+  function inflateRaw(bytes) {
+    if (typeof require !== "undefined") {
+      try {
+        var zlib = require("node:zlib");
+        return Promise.resolve(new Uint8Array(zlib.inflateRawSync(bytes)));
+      } catch (e) {
+        if (e && e.code !== "MODULE_NOT_FOUND") return Promise.reject(e);
+      }
+    }
+    if (typeof DecompressionStream !== "undefined") {
+      var stream = new DecompressionStream("deflate-raw");
+      var writer = stream.writable.getWriter();
+      var reader = stream.readable.getReader();
+      var parts = [];
+      var total = 0;
+      writer.write(bytes).then(function () { return writer.close(); }, function () {});
+      return (function pump() {
+        return reader.read().then(function (r) {
+          if (r.done) {
+            var out = new Uint8Array(total);
+            var pos = 0;
+            parts.forEach(function (p) { out.set(p, pos); pos += p.length; });
+            return out;
+          }
+          parts.push(r.value);
+          total += r.value.length;
+          return pump();
+        });
+      })();
+    }
+    return Promise.reject(new Error(
+      "この環境ではzipのdeflate圧縮を展開できません（DecompressionStreamがありません）。" +
+      "フォルダのまま渡すか、無圧縮のzipにしてください。"
+    ));
+  }
+
+  var ZIP_METHODS = {
+    9: "Deflate64", 12: "bzip2", 14: "LZMA", 93: "Zstandard", 95: "XZ", 98: "PPMd",
+  };
+  var ZIP_MAX_FILES = 10000;
+  var ZIP_MAX_TOTAL = 200 * 1024 * 1024; // 展開後200MiB（GHUB-FORMAT.mdの受け付け上限の推奨に合わせる）
+
+  // zipのバイト列 → files（htmlToGhubにそのまま渡せる形）。戻り値: Promise<files>
+  function unzip(input) {
+    var bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    function u16(o) { return view.getUint16(o, true); }
+    function u32(o) { return view.getUint32(o, true); }
+
+    // 終端レコード（EOCD）を後ろから探す
+    var eocd = -1;
+    var minPos = Math.max(0, bytes.length - 22 - 65535);
+    for (var i = bytes.length - 22; i >= minPos; i--) {
+      if (u32(i) === 0x06054b50 && i + 22 + u16(i + 20) === bytes.length) { eocd = i; break; }
+    }
+    if (eocd < 0) {
+      return Promise.reject(new Error("zipファイルとして読めません（終端が見つかりません。壊れているか、zipではありません）"));
+    }
+    var count = u16(eocd + 10);
+    var cdOffset = u32(eocd + 16);
+    if (count === 0xffff || cdOffset === 0xffffffff) {
+      // zip64: 終端の手前にある位置レコードから本当の終端を読む
+      var loc = eocd - 20;
+      if (loc < 0 || u32(loc) !== 0x07064b50) {
+        return Promise.reject(new Error("zip64の終端が見つかりません"));
+      }
+      var rec = Number(view.getBigUint64(loc + 8, true));
+      if (rec + 56 > bytes.length || u32(rec) !== 0x06064b50) {
+        return Promise.reject(new Error("zip64の終端が壊れています"));
+      }
+      count = Number(view.getBigUint64(rec + 32, true));
+      cdOffset = Number(view.getBigUint64(rec + 48, true));
+    }
+    if (count > ZIP_MAX_FILES) {
+      return Promise.reject(new Error("zipの中のファイルが多すぎます（" + count + "件、上限" + ZIP_MAX_FILES + "件）"));
+    }
+
+    // 中央目録を読む
+    var entries = [];
+    var pos = cdOffset;
+    var totalRaw = 0;
+    for (var n = 0; n < count; n++) {
+      if (pos + 46 > bytes.length || u32(pos) !== 0x02014b50) {
+        return Promise.reject(new Error("zipの目録が壊れています"));
+      }
+      var flags = u16(pos + 8);
+      var method = u16(pos + 10);
+      var crc = u32(pos + 16);
+      var compSize = u32(pos + 20);
+      var rawSize = u32(pos + 24);
+      var nameLen = u16(pos + 28);
+      var extraLen = u16(pos + 30);
+      var commentLen = u16(pos + 32);
+      var localOffset = u32(pos + 42);
+      var nameBytes = bytes.subarray(pos + 46, pos + 46 + nameLen);
+      var extra = bytes.subarray(pos + 46 + nameLen, pos + 46 + nameLen + extraLen);
+      // zip64の追加情報（値が上限に張り付いた項目だけ、順に8バイトずつ）
+      for (var e = 0; e + 4 <= extra.length;) {
+        var tag = extra[e] | (extra[e + 1] << 8);
+        var len = extra[e + 2] | (extra[e + 3] << 8);
+        if (tag === 0x0001) {
+          var ev = new DataView(extra.buffer, extra.byteOffset + e + 4, len);
+          var ep = 0;
+          if (rawSize === 0xffffffff) { rawSize = Number(ev.getBigUint64(ep, true)); ep += 8; }
+          if (compSize === 0xffffffff) { compSize = Number(ev.getBigUint64(ep, true)); ep += 8; }
+          if (localOffset === 0xffffffff) { localOffset = Number(ev.getBigUint64(ep, true)); ep += 8; }
+        }
+        e += 4 + len;
+      }
+      var name = decodeText(nameBytes, flags & 0x800 ? "utf-8" : "shift_jis")
+        .replace(/\\/g, "/");
+      pos += 46 + nameLen + extraLen + commentLen;
+      if (/\/$/.test(name)) continue; // フォルダ自体
+      if (name.indexOf("__MACOSX/") === 0 || baseName(name) === ".DS_Store") continue;
+      if (/^([a-z]:)?\//i.test(name) || name.split("/").indexOf("..") >= 0) {
+        return Promise.reject(new Error("zipの中に危険なパスがあります: " + name));
+      }
+      if (flags & 1) {
+        return Promise.reject(new Error("暗号化されたzipは展開できません: " + name));
+      }
+      if (method !== 0 && method !== 8) {
+        return Promise.reject(new Error(
+          "zipの圧縮方式（" + (ZIP_METHODS[method] || "方式" + method) + "）は展開できません: " + name +
+          "。deflateか無圧縮で作り直してください。"
+        ));
+      }
+      totalRaw += rawSize;
+      if (totalRaw > ZIP_MAX_TOTAL) {
+        return Promise.reject(new Error("zipを展開すると大きすぎます（上限200MiB）"));
+      }
+      entries.push({
+        name: name, method: method, crc: crc,
+        compSize: compSize, rawSize: rawSize, localOffset: localOffset,
+      });
+    }
+
+    // 本体を1つずつ展開する
+    var files = {};
+    var chain = Promise.resolve();
+    entries.forEach(function (entry) {
+      chain = chain.then(function () {
+        var o = entry.localOffset;
+        if (o + 30 > bytes.length || u32(o) !== 0x04034b50) {
+          throw new Error("zipの中身の位置が壊れています: " + entry.name);
+        }
+        var dataStart = o + 30 + u16(o + 26) + u16(o + 28);
+        var stored = bytes.subarray(dataStart, dataStart + entry.compSize);
+        if (stored.length !== entry.compSize) {
+          throw new Error("zipが途中で切れています: " + entry.name);
+        }
+        var expand = entry.method === 0
+          ? Promise.resolve(new Uint8Array(stored))
+          : inflateRaw(stored);
+        return expand.then(function (raw) {
+          if (raw.length !== entry.rawSize) {
+            throw new Error("zipの展開結果の大きさが合いません: " + entry.name);
+          }
+          if (crc32(raw) !== entry.crc) {
+            throw new Error("zipの中身が壊れています（検証値が合いません）: " + entry.name);
+          }
+          files[entry.name] = isText(entry.name) ? decodeText(raw, "utf-8") : raw;
+        });
+      });
+    });
+    return chain.then(function () { return files; });
+  }
+
+  // zip（HTMLゲーム／PlayCanvas書き出しを固めたもの）→ .ghub 第4版バイナリ
+  function zipToGhub(bytes, opts) {
+    return unzip(bytes).then(function (files) {
+      return htmlToGhub({ files: files, name: opts && opts.name });
+    });
+  }
+
+  var api = {
+    htmlToGhub: htmlToGhub,
+    zipToGhub: zipToGhub,
+    unzip: unzip,
+    describeFiles: describeFiles,
+    packageInfo: packageInfo,
+    buildPlayableHtml: buildPlayableHtml,
+    detectKind: detectKind,
+    isTextFile: isText,
+  };
+  global.GHubConvert = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
+<!-- /embed:convert.js -->
+<script>
+(function () {
+  "use strict";
+  var convert = window.GHubConvert;
+  var drop = document.getElementById("drop");
+  var fileInput = document.getElementById("fileInput");
+  var folderInput = document.getElementById("folderInput");
+  var resultBox = document.getElementById("result");
+  var errorBox = document.getElementById("error");
+  var nameInput = document.getElementById("gameName");
+  var downloadBtn = document.getElementById("downloadBtn");
+  var status = document.getElementById("status");
+
+  var currentFiles = null;   // 変換元のファイル一式
+  var currentInfo = null;    // describeFiles の結果
+  var downloadUrl = null;
+  var busy = false;
+
+  function formatBytes(n) {
+    if (n < 1024) return n + " バイト";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB（" + n.toLocaleString("ja-JP") + " バイト）";
+    return (n / 1024 / 1024).toFixed(2) + " MiB（" + n.toLocaleString("ja-JP") + " バイト）";
+  }
+
+  function showError(message) {
+    errorBox.textContent = message;
+    errorBox.classList.add("show");
+    resultBox.classList.remove("show");
+  }
+  function clearError() {
+    errorBox.textContent = "";
+    errorBox.classList.remove("show");
+  }
+
+  function setBusy(on, text) {
+    busy = on;
+    downloadBtn.disabled = on || !downloadUrl;
+    status.textContent = text || "";
+  }
+
+  // currentFiles を今のゲーム名で変換し直して、結果とダウンロードを用意する
+  function reconvert() {
+    if (!currentFiles || busy) return Promise.resolve();
+    setBusy(true, "変換中…");
+    var name = nameInput.value.trim() || currentInfo.name;
+    return convert.htmlToGhub({ files: currentFiles, name: name }).then(function (bytes) {
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+      downloadUrl = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+      var pct = currentInfo.totalBytes
+        ? Math.round(bytes.length / currentInfo.totalBytes * 100) : 100;
+      document.getElementById("sizeOut").innerHTML =
+        formatBytes(currentInfo.totalBytes) + " → .ghub " + formatBytes(bytes.length) +
+        ' <span class="pct">（' + pct + "%）</span>";
+      downloadBtn.disabled = false;
+      setBusy(false, "");
+      downloadBtn.disabled = false;
+    }).catch(function (e) {
+      setBusy(false, "");
+      showError(e && e.message ? e.message : String(e));
+    });
+  }
+
+  // ファイル一式を受け取って、まず中身を確かめてから変換する
+  function acceptFiles(files, defaultName) {
+    clearError();
+    var info;
+    try {
+      info = convert.describeFiles(files, { name: defaultName });
+    } catch (e) {
+      showError(e && e.message ? e.message : String(e));
+      return Promise.resolve();
+    }
+    currentFiles = files;
+    currentInfo = info;
+    nameInput.value = info.name;
+    document.getElementById("kindOut").textContent = info.kindLabel;
+    document.getElementById("countOut").textContent = info.fileCount + " ファイル";
+    document.getElementById("sizeOut").textContent = formatBytes(info.totalBytes) + " → 変換中…";
+    resultBox.classList.add("show");
+    if (downloadUrl) { URL.revokeObjectURL(downloadUrl); downloadUrl = null; }
+    downloadBtn.disabled = true;
+    return reconvert();
+  }
+
+  function readOne(file, path, files) {
+    if (convert.isTextFile(path)) {
+      return file.text().then(function (text) { files[path] = text; });
+    }
+    return file.arrayBuffer().then(function (buf) { files[path] = new Uint8Array(buf); });
+  }
+
+  // File の集まり → files。単一zipは展開、単一HTMLはそのまま
+  function acceptFileList(list) {
+    var items = Array.prototype.slice.call(list);
+    if (!items.length) return Promise.resolve();
+    clearError();
+    setBusy(true, "読み込み中…");
+    var done = function () { setBusy(false, ""); };
+
+    if (items.length === 1 && /\.zip$/i.test(items[0].name)) {
+      var zipName = items[0].name.replace(/\.zip$/i, "");
+      return items[0].arrayBuffer().then(function (buf) {
+        return convert.unzip(new Uint8Array(buf));
+      }).then(function (files) {
+        done();
+        var paths = Object.keys(files);
+        var root = paths.length && paths.every(function (p) {
+          return p.indexOf(paths[0].split("/")[0] + "/") === 0;
+        }) ? paths[0].split("/")[0] : null;
+        return acceptFiles(files, root || zipName);
+      }).catch(function (e) {
+        done();
+        showError(e && e.message ? e.message : String(e));
+      });
+    }
+
+    var files = {};
+    var chain = Promise.resolve();
+    items.forEach(function (file) {
+      var path = file.webkitRelativePath || file.name;
+      chain = chain.then(function () { return readOne(file, path, files); });
+    });
+    return chain.then(function () {
+      done();
+      var paths = Object.keys(files);
+      var root = paths.length > 1 && paths.every(function (p) {
+        return p.indexOf(paths[0].split("/")[0] + "/") === 0;
+      }) ? paths[0].split("/")[0] : null;
+      // 単一HTMLは名前を <title> に任せる
+      return acceptFiles(files, root || undefined);
+    }).catch(function (e) {
+      done();
+      showError(e && e.message ? e.message : String(e));
+    });
+  }
+
+  // ドロップされたフォルダを辿る（webkitGetAsEntry）
+  function walkEntry(entry, files) {
+    if (entry.isFile) {
+      return new Promise(function (resolve, reject) {
+        entry.file(function (file) {
+          readOne(file, entry.fullPath.replace(/^\//, ""), files).then(resolve, reject);
+        }, reject);
+      });
+    }
+    if (entry.isDirectory) {
+      var reader = entry.createReader();
+      return new Promise(function (resolve, reject) {
+        var all = [];
+        (function readBatch() {
+          reader.readEntries(function (batch) {
+            if (!batch.length) {
+              var chain = Promise.resolve();
+              all.forEach(function (child) {
+                chain = chain.then(function () { return walkEntry(child, files); });
+              });
+              chain.then(resolve, reject);
+              return;
+            }
+            all = all.concat(Array.prototype.slice.call(batch));
+            readBatch();
+          }, reject);
+        })();
+      });
+    }
+    return Promise.resolve();
+  }
+
+  drop.addEventListener("dragover", function (e) {
+    e.preventDefault();
+    drop.classList.add("over");
+  });
+  drop.addEventListener("dragleave", function () { drop.classList.remove("over"); });
+  drop.addEventListener("drop", function (e) {
+    e.preventDefault();
+    drop.classList.remove("over");
+    var dt = e.dataTransfer;
+    var entries = [];
+    if (dt.items) {
+      for (var i = 0; i < dt.items.length; i++) {
+        var entry = dt.items[i].webkitGetAsEntry && dt.items[i].webkitGetAsEntry();
+        if (entry) entries.push(entry);
+      }
+    }
+    var hasFolder = entries.some(function (en) { return en.isDirectory; });
+    if (!hasFolder) {
+      acceptFileList(dt.files);
+      return;
+    }
+    clearError();
+    setBusy(true, "読み込み中…");
+    var files = {};
+    var chain = Promise.resolve();
+    entries.forEach(function (entry) {
+      chain = chain.then(function () { return walkEntry(entry, files); });
+    });
+    chain.then(function () {
+      setBusy(false, "");
+      var paths = Object.keys(files);
+      var root = paths.length && paths.every(function (p) {
+        return p.indexOf(paths[0].split("/")[0] + "/") === 0;
+      }) ? paths[0].split("/")[0] : null;
+      return acceptFiles(files, root || undefined);
+    }).catch(function (e) {
+      setBusy(false, "");
+      showError(e && e.message ? e.message : String(e));
+    });
+  });
+
+  document.getElementById("pickFiles").addEventListener("click", function () { fileInput.click(); });
+  document.getElementById("pickFolder").addEventListener("click", function () { folderInput.click(); });
+  fileInput.addEventListener("change", function () {
+    acceptFileList(fileInput.files);
+    fileInput.value = "";
+  });
+  folderInput.addEventListener("change", function () {
+    acceptFileList(folderInput.files);
+    folderInput.value = "";
+  });
+
+  var nameTimer = null;
+  nameInput.addEventListener("input", function () {
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(reconvert, 400);
+  });
+
+  downloadBtn.addEventListener("click", function () {
+    if (!downloadUrl) return;
+    var name = (nameInput.value.trim() || currentInfo.name).replace(/[\\/:*?"<>|]/g, "_");
+    var a = document.createElement("a");
+    a.href = downloadUrl;
+    a.download = name + ".ghub";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  });
+})();
+</script>
+</body>
+</html>
