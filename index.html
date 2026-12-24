@@ -284,6 +284,9 @@
   #engineOverlay.show { display: flex; }
   body.playing #homeBtn, body.playing #saveBtn { display: none; }
   #touch button.jump { width: auto; padding: 0 16px; font-size: 13px; }
+  /* 武器・覗く・R・撃つは一人称シューターのときだけ出す */
+  #touch button.fps-only { display: none; }
+  body.fps-playing #touch button.fps-only { display: block; }
   #touch button.fire { width: 64px; height: 64px; border-radius: 50%; background: rgba(180,60,20,.75); font-size: 13px; }
 
   /* 一人称シューターの画面表示 */
@@ -665,11 +668,11 @@ WASD移動 / Shiftで走る / スペースでジャンプ / クリックで撃�
               <button data-key="right">▶</button>
             </div>
             <div class="pad">
-              <button data-key="weaponNext">武器</button>
-              <button data-key="ads">覗く</button>
-              <button data-key="reload">R</button>
+              <button data-key="weaponNext" class="fps-only">武器</button>
+              <button data-key="ads" class="fps-only">覗く</button>
+              <button data-key="reload" class="fps-only">R</button>
               <button data-key="space" class="jump">ジャンプ</button>
-              <button data-key="fire" class="fire">撃つ</button>
+              <button data-key="fire" class="fire fps-only">撃つ</button>
             </div>
             <div class="pad">
               <button data-key="up">▲</button>
@@ -28351,8 +28354,26 @@ for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(
     return text.length + ":" + h;
   }
 
+  // 描画バッファの大きさの決め方（テストできるように分けてある）。
+  // cssW/cssH は画面上の大きさ。バッファは最大で1.5倍まで（弱いPCで
+  // 大きくしすぎるとGPUが止まって真っ黒になるため）。
+  // 大きさが取れないときと、前回と同じときは null（何もしない）。
+  // canvas の大きさを変えると中身が消えるので、無駄な変更はしない。
+  function resizePlan(cssW, cssH, dpr, lastW, lastH) {
+    if (!(cssW > 0) || !(cssH > 0)) return null;
+    var scale = Math.min(dpr || 1, 1.5);
+    var w = Math.max(2, Math.round(cssW * scale));
+    var h = Math.max(2, Math.round(cssH * scale));
+    if (w === lastW && h === lastH) return null;
+    return { w: w, h: h };
+  }
+
   // canvas に PlayCanvas の画面を作る。
-  // hooks: { objects(), assets(), selectedId(), playing(), camera, bounds(assetName), onError(msg) }
+  // hooks: { objects(), assets(), selectedId(), playing(), camera, bounds(assetName),
+  //          onError(msg, fatal), onRecovered() }
+  // 描画が止まる／真っ黒になる経路では、無言で黒くせず onError(msg, true) で
+  // 必ず理由を知らせる（例外・WebGLコンテキスト喪失・描画が始まらない・
+  // 描画結果が真っ黒のまま、の4経路）。
   function createView(canvas, hooks) {
     var pc = global.pc;
     var app = new pc.Application(canvas, {
@@ -28388,7 +28409,7 @@ for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(
       intensity: 2.6,
       castShadows: true,
       shadowDistance: 32,
-      shadowResolution: 2048,
+      shadowResolution: 1024,
       shadowIntensity: 0.85,
       normalOffsetBias: 0.03,
     });
@@ -28837,6 +28858,7 @@ for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(
 
     function clampNum(v, a, b) { return Math.max(a, Math.min(b, v)); }
     function sync() {
+      var groundScale = 12;
       stepParticles(performance.now(), 1 / 60);
       var objects = hooks.objects() || [];
       var seen = {};
@@ -28889,8 +28911,7 @@ for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(
           var fs = 0.26 + Math.random() * 0.22;
           flash.setLocalScale(fs, fs, 1);
         }
-        ground.setLocalScale(46, 1, 46);
-        groundMat.diffuseMapTiling = new pc.Vec2(46, 46);
+        groundScale = 46;
         app.scene.fogStart = 34;
         app.scene.fogEnd = 110;
         scenery.enabled = true;
@@ -28902,12 +28923,17 @@ for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(
         Object.keys(guns).forEach(function (kind) { guns[kind].enabled = false; });
         flash.enabled = false;
         muzzle.light.intensity = 0;
-        ground.setLocalScale(12, 1, 12);
-        groundMat.diffuseMapTiling = new pc.Vec2(12, 12);
+        groundScale = 12;
         app.scene.fogStart = 14;
         app.scene.fogEnd = 34;
       }
-      groundMat.update();
+      // 地面の大きさが変わったときだけ素材を作り直す（毎フレームやらない）
+      if (sync.groundScale !== groundScale) {
+        sync.groundScale = groundScale;
+        ground.setLocalScale(groundScale, 1, groundScale);
+        groundMat.diffuseMapTiling = new pc.Vec2(groundScale, groundScale);
+        groundMat.update();
+      }
       var now = performance.now();
       for (var ti = tracers.length - 1; ti >= 0; ti--) {
         if (tracers[ti].until < now) { tracers[ti].ent.destroy(); tracers.splice(ti, 1); }
@@ -28982,37 +29008,152 @@ for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(
       }
     }
 
-    function resize() {
-      var dpr = Math.min(global.devicePixelRatio || 1, 2);
-      var w = Math.max(2, Math.round(canvas.clientWidth * dpr));
-      var h = Math.max(2, Math.round(canvas.clientHeight * dpr));
-      if (canvas.width !== w || canvas.height !== h) {
-        app.resizeCanvas(w, h);
-        canvas.style.width = "100%";
-        canvas.style.height = "100%";
-      }
+    // ---- 無言で真っ黒にしないための見張り ----
+    var active = true;
+    var framesRendered = 0;
+    var fatalReported = false;
+    var blackStreak = 0;
+    var blackCheckDone = false;
+    var watchdogTimer = null;
+    function fatal(msg) {
+      if (fatalReported) return;
+      fatalReported = true;
+      try { app.autoRender = false; } catch (e) { /* 知らせる方が先 */ }
+      if (hooks.onError) hooks.onError(msg, true);
     }
+    function guard(fn) {
+      return function () {
+        try { return fn.apply(null, arguments); }
+        catch (e) {
+          fatal("3D描画でエラーが起きました: " + (e && e.message ? e.message : e) +
+            "（ページを再読み込みしてください）");
+        }
+      };
+    }
+    // WebGLコンテキスト喪失（GPUリセット等）。そのままだと真っ黒なだけになる
+    canvas.addEventListener("webglcontextlost", function (ev) {
+      ev.preventDefault(); // 復帰できるようにしておく
+      fatal("3D描画が止まりました（WebGLが使えなくなりました）。" +
+        "ページを再読み込みしてください。直らないときはブラウザの" +
+        "ハードウェアアクセラレーション設定を確認してください。");
+    });
+    if (app.graphicsDevice && app.graphicsDevice.on) {
+      app.graphicsDevice.on("devicelost", function () {
+        fatal("3D描画が止まりました（GPUデバイスが失われました）。" +
+          "ページを再読み込みしてください。");
+      });
+      app.graphicsDevice.on("devicerestored", function () {
+        if (!fatalReported) return;
+        fatalReported = false;
+        blackStreak = 0;
+        blackCheckDone = false;
+        app.autoRender = active;
+        app.renderNextFrame = true;
+        if (hooks.onRecovered) hooks.onRecovered();
+        armWatchdog();
+      });
+    }
+    // 描画が一度も始まらないままなら理由を出す
+    function armWatchdog() {
+      if (framesRendered > 0 || watchdogTimer || typeof setTimeout === "undefined") return;
+      var tries = 0;
+      var check = function () {
+        watchdogTimer = null;
+        if (framesRendered > 0 || fatalReported) return;
+        var hidden = typeof document !== "undefined" && document.hidden;
+        if (!active || hidden) {
+          if (++tries < 60) watchdogTimer = setTimeout(check, 1000);
+          return;
+        }
+        fatal("3D描画が始まっていません（WebGLが使えないか止まっています）。" +
+          "ブラウザのハードウェアアクセラレーション設定を確認して、" +
+          "ページを再読み込みしてください。");
+      };
+      watchdogTimer = setTimeout(check, 3000);
+    }
+    // 描画は回っているのに結果が真っ黒のままなら理由を出す。
+    // 空と地面が常にある画面なので、5点全部が純黒なら描画失敗とみなす。
+    // 最初の数十フレームだけ見る（普通に映ればすぐ終わる）。
+    app.on("frameend", function () {
+      framesRendered++;
+      if (blackCheckDone || fatalReported) return;
+      if (framesRendered > 120) { blackCheckDone = true; return; }
+      try {
+        var gl = app.graphicsDevice && app.graphicsDevice.gl;
+        if (!gl || !gl.readPixels || canvas.width < 4 || canvas.height < 4) {
+          if (!gl || !gl.readPixels) blackCheckDone = true;
+          return;
+        }
+        var pts = [[0.5, 0.5], [0.15, 0.2], [0.85, 0.2], [0.15, 0.85], [0.85, 0.85]];
+        var px = new Uint8Array(4);
+        var allBlack = true;
+        for (var i = 0; i < pts.length; i++) {
+          gl.readPixels(
+            Math.floor(canvas.width * pts[i][0]),
+            Math.floor(canvas.height * pts[i][1]),
+            1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          if (px[0] > 4 || px[1] > 4 || px[2] > 4) { allBlack = false; break; }
+        }
+        if (!allBlack) { blackCheckDone = true; return; }
+        if (++blackStreak >= 45) {
+          blackCheckDone = true;
+          fatal("3D画面が真っ黒のままです（GPU/WebGLの描画失敗の可能性）。" +
+            "ページを再読み込みしてください。直らないときはブラウザの" +
+            "ハードウェアアクセラレーション設定を確認してください。");
+        }
+      } catch (e) {
+        blackCheckDone = true; // 読めない環境では見張りをやめるだけ
+      }
+    });
+
+    var lastBufW = 0, lastBufH = 0;
+    function resize() {
+      // 親（画面の箱）の大きさで決める。canvas自身は inline style で
+      // 100% に戻すため、canvas.clientWidth を読むと決め方がぶれる
+      var parent = canvas.parentElement;
+      var cssW = parent ? parent.clientWidth : canvas.clientWidth;
+      var cssH = parent ? parent.clientHeight : canvas.clientHeight;
+      var plan = resizePlan(cssW, cssH, global.devicePixelRatio || 1, lastBufW, lastBufH);
+      if (!plan) return;
+      lastBufW = plan.w;
+      lastBufH = plan.h;
+      app.resizeCanvas(plan.w, plan.h);
+      canvas.style.width = "100%";
+      canvas.style.height = "100%";
+    }
+    var safeResize = guard(resize);
+    var safeSync = guard(sync);
 
     app.on("update", function () {
-      resize();
-      sync();
+      safeResize();
+      safeSync();
     });
     app.start();
-    resize();
-    sync();
+    app.renderNextFrame = true;
+    safeResize();
+    safeSync();
+    armWatchdog();
 
     return {
       app: app,
-      resize: resize,
-      sync: sync,
+      resize: safeResize,
+      sync: safeSync,
       addTracer: addTracer,
       addImpact: addImpact,
+      framesRendered: function () { return framesRendered; },
       // 2Dの間は3Dの描画を止めて、弱いPCでも軽くする
-      setActive: function (active) {
-        app.autoRender = !!active;
-        if (active) { resize(); sync(); }
+      setActive: function (next) {
+        active = !!next;
+        if (!fatalReported) app.autoRender = active;
+        if (active) {
+          app.renderNextFrame = true;
+          safeResize();
+          safeSync();
+          armWatchdog();
+        }
       },
       destroy: function () {
+        if (watchdogTimer) clearTimeout(watchdogTimer);
         try { app.destroy(); } catch (e) { /* 終わり */ }
       },
     };
@@ -29021,9 +29162,11 @@ for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(
   global.GHubPC3D = {
     ensureEngine: ensureEngine,
     createView: createView,
+    resizePlan: resizePlan,
     version: ENGINE_VERSION,
     source: function () { return engineSource; },
   };
+  if (typeof module !== "undefined" && module.exports) module.exports = global.GHubPC3D;
 })(typeof window !== "undefined" ? window : globalThis);
 </script>
 <!-- /embed:pc3d.js -->
@@ -30207,6 +30350,10 @@ function updateSceneUI() {
     ? "ドラッグで見回す／置いたものをドラッグで移動／ホイールで寄る・引く"
     : "640 × 400　ドラッグで移動";
   $("sceneSizeLabel").textContent = kind === "3d" ? "3Dシーン" : "2Dシーン 640 × 400";
+  if (kind === "3d" && pcState === "error" && !pcView) {
+    pcState = "idle";
+    pcErrorMsg = "";
+  }
   updateEngineLabel();
   if (kind === "3d") ensurePCView();
   else if (pcView) pcView.setActive(false);
@@ -30423,6 +30570,7 @@ var boundsCache = {}; // 素材名 -> {source, model, error}（大きさと選�
 var camera = { yaw: 0, pitch: 0.56, dist: 9.6, target: [0, 0.35, -0.2] };
 var pcView = null;
 var pcState = "idle"; // idle / loading / ready / error
+var pcErrorMsg = ""; // 3Dが止まった理由（中央にそのまま出す）
 
 function sceneKind() {
   return project.scene && project.scene.kind === "3d" ? "3d" : "2d";
@@ -30448,7 +30596,8 @@ function updateEngineLabel() {
     overlay.textContent = "3Dエンジン（PlayCanvas）を読み込み中…";
     overlay.className = "show";
   } else if (sceneKind() === "3d" && pcState === "error") {
-    overlay.textContent = "3Dを表示できませんでした。\nブラウザのWebGLが使えるか確認してください。";
+    overlay.textContent = pcErrorMsg ||
+      "3Dを表示できませんでした。\nブラウザのWebGLが使えるか確認してください。";
     overlay.className = "show";
   } else {
     overlay.className = "";
@@ -30463,7 +30612,7 @@ function updateEngineLabel() {
 }
 // 3Dに入ったときだけエンジンを読み込む（2Dは軽いまま）
 function ensurePCView() {
-  if (pcView || pcState === "loading") return;
+  if (pcView || pcState === "loading" || pcState === "error") return;
   pcState = "loading";
   updateEngineLabel();
   GHubPC3D.ensureEngine().then(function () {
@@ -30489,22 +30638,38 @@ function ensurePCView() {
         var entry = boundsEntry(assetName);
         return entry && entry.model ? entry.model.bounds : null;
       },
-      onError: function (msg) { showError(msg); },
+      onError: function (msg, fatal) {
+        if (fatal) {
+          // 無言で真っ黒にせず、理由を画面中央に出す
+          pcState = "error";
+          pcErrorMsg = msg;
+          updateEngineLabel();
+        }
+        showError(msg);
+      },
+      onRecovered: function () {
+        pcState = "ready";
+        pcErrorMsg = "";
+        updateEngineLabel();
+        showError("");
+      },
     });
-    pcState = "ready";
+    // 作成中に致命的エラーが来ていたら ready で上書きしない
+    if (pcState !== "error") pcState = "ready";
     updateEngineLabel();
-    pcView.setActive(sceneKind() === "3d");
+    pcView.setActive(sceneKind() === "3d" && pcState !== "error");
     draw();
   }).catch(function (e) {
     pcState = "error";
+    pcErrorMsg = "3Dを表示できませんでした: " + (e && e.message ? e.message : e) +
+      "\n2Dはそのまま使えます。";
     updateEngineLabel();
-    showError("3Dを表示できませんでした: " + (e && e.message ? e.message : e) +
-      "（2Dはそのまま使えます）");
+    showError(pcErrorMsg);
   });
 }
 function draw3D(objects) {
   ensurePCView();
-  if (pcView) {
+  if (pcView && pcState !== "error") {
     pcView.setActive(true);
     pcView.resize();
     pcView.sync();

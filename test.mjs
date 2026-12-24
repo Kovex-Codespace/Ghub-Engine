@@ -838,5 +838,48 @@ check("壁のGLBも読める", glb.buildModel(fpsProject.assets["sample-wall.glb
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
+
+// 黒画面対策とFPSタッチボタンの出し分け（実機で真っ黒＋武器ボタン漏れ）
+{
+  const pc3d = require("./pc3d.js");
+  const fs2 = require("node:fs");
+  // resizePlan: 大きさが取れない・同じ大きさでは何もしない（canvas消去を避ける）
+  check("resizePlan: 大きさ0では何もしない",
+    pc3d.resizePlan(0, 400, 2, 0, 0) === null && pc3d.resizePlan(640, 0, 2, 0, 0) === null);
+  check("resizePlan: 前回と同じ大きさでは何もしない",
+    pc3d.resizePlan(640, 400, 1, 640, 400) === null);
+  const plan = pc3d.resizePlan(1000, 600, 2, 0, 0);
+  check("resizePlan: バッファは最大1.5倍まで（弱いPCで大きくしすぎない）",
+    plan.w === 1500 && plan.h === 900);
+  const plan1 = pc3d.resizePlan(1000, 600, 1, 0, 0);
+  check("resizePlan: 等倍ではそのまま", plan1.w === 1000 && plan1.h === 600);
+
+  const pc3dSrc = fs2.readFileSync("./pc3d.js", "utf8");
+  check("黒画面対策: 例外・コンテキスト喪失・無描画・真っ黒フレームを理由付きで知らせる",
+    pc3dSrc.includes("webglcontextlost") &&
+    pc3dSrc.includes("devicelost") &&
+    pc3dSrc.includes("3D描画が始まっていません") &&
+    pc3dSrc.includes("3D画面が真っ黒のままです") &&
+    pc3dSrc.includes("hooks.onError(msg, true)"));
+
+  const html = fs2.readFileSync("./index.html", "utf8");
+  check("FPSボタンは一人称のときだけ出す（武器/覗く/R/撃つ）",
+    html.includes('data-key="weaponNext" class="fps-only"') &&
+    html.includes('data-key="ads" class="fps-only"') &&
+    html.includes('data-key="reload" class="fps-only"') &&
+    html.includes('data-key="fire" class="fire fps-only"') &&
+    html.includes("#touch button.fps-only { display: none; }") &&
+    html.includes("body.fps-playing #touch button.fps-only { display: block; }"));
+  check("移動とジャンプのボタンはFPS以外でも出る",
+    html.includes('<button data-key="left">') &&
+    html.includes('<button data-key="space" class="jump">'));
+  check("致命的エラーは理由を画面中央のオーバーレイに出す",
+    html.includes("pcErrorMsg = msg;") &&
+    html.includes("overlay.textContent = pcErrorMsg ||"));
+  check("index.htmlに新しいpc3dが埋め込まれている",
+    html.includes("3D画面が真っ黒のままです") &&
+    html.includes("resizePlan"));
+}
+
 console.log(failed ? `\n${failed}件 失敗` : "\n全部OK");
 process.exit(failed ? 1 : 0);
