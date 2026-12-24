@@ -919,5 +919,37 @@ check("壁のGLBも読める", glb.buildModel(fpsProject.assets["sample-wall.glb
     html.includes("orbitTarget(objects, hooks.playing(), hooks.camera.target)"));
 }
 
+// ドラッグ方向の符号（実機報告「ドラッグしようとすると逆に動く」）
+{
+  const fs2 = require("node:fs");
+  const html = fs2.readFileSync("./index.html", "utf8");
+  // 物体ドラッグ: 地面座標の右ベクトルは cross(fwd,上)=[-fwd[2],0,fwd[0]]
+  check("物体ドラッグ: 右ベクトルの符号が正しい（逆だと左右上下とも逆に動く）",
+    html.includes("var right = [-fwd[2], 0, fwd[0]];") &&
+    !html.includes("var right = [fwd[2], 0, -fwd[0]];"));
+  // 数値確認: yaw0（カメラは+z側から-z向き）で画面右は世界+x、画面下は手前+z
+  const fwd = [0, -0.53, -0.85];
+  const right = [-fwd[2], 0, fwd[0]];
+  const up = [right[1]*fwd[2]-right[2]*fwd[1], right[2]*fwd[0]-right[0]*fwd[2], right[0]*fwd[1]-right[1]*fwd[0]];
+  check("物体ドラッグ: 画面右→世界+x、画面下（-up）→手前+z",
+    right[0] > 0 && -up[2] > 0);
+  // エディタのオービット: 掴んで回す形（ドラッグ右で手前の景色が右へ、
+  // ドラッグ下で景色が下へ）。yaw-=dx / pitch+=dy がその符号
+  check("オービット: ドラッグ方向にシーンが付いてくる符号",
+    html.includes("camera.yaw -= (ev.clientX - drag3d.x) * 0.008;") &&
+    html.includes("camera.pitch = Math.max(0.05, Math.min(1.35, camera.pitch + (ev.clientY - drag3d.y) * 0.008));"));
+  // FPS視点: ドラッグ/マウス方向に視線が向く（右で右、下で下）。
+  // 前方=[-sin(yaw), sin(pitch), -cos(yaw)] なので yaw-=dx / pitch-=dy
+  check("FPS視点ドラッグ: 引いた方向に視線が向く符号",
+    html.includes("look.yaw -= (ev.clientX - drag3d.x) * 0.006;") &&
+    html.includes("look.pitch = Math.max(-1.45, Math.min(1.45, look.pitch - (ev.clientY - drag3d.y) * 0.006));"));
+  check("FPSマウス: 動かした方向に視線が向く符号",
+    html.includes("look.yaw -= ev.movementX * sens;") &&
+    html.includes("look.pitch = Math.max(-1.45, Math.min(1.45, look.pitch - ev.movementY * sens));"));
+  const fwdX = (yaw) => -Math.sin(yaw);
+  check("FPS視点: ドラッグ右（yaw減少）で前方xが増える=右を向く",
+    fwdX(-0.2) > 0 && Math.sin(-0.2) < 0);
+}
+
 console.log(failed ? `\n${failed}件 失敗` : "\n全部OK");
 process.exit(failed ? 1 : 0);

@@ -30785,7 +30785,9 @@ function groundPoint(clientX, clientY, height) {
   var fwd = [camera.target[0]-eye[0], camera.target[1]-eye[1], camera.target[2]-eye[2]];
   var fl = Math.hypot(fwd[0], fwd[1], fwd[2]) || 1;
   fwd = fwd.map(function (v) { return v / fl; });
-  var right = [fwd[2], 0, -fwd[0]];
+  // カメラの右は cross(fwd, 上) = [-fwd[2], 0, fwd[0]]。
+  // 逆にすると物体ドラッグが左右も上下も逆向きに動く（実機報告）
+  var right = [-fwd[2], 0, fwd[0]];
   var rl = Math.hypot(right[0], right[2]) || 1;
   right = [right[0]/rl, 0, right[2]/rl];
   var up = [
