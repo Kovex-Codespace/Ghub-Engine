@@ -881,5 +881,43 @@ check("壁のGLBも読める", glb.buildModel(fpsProject.assets["sample-wall.glb
     html.includes("resizePlan"));
 }
 
+// 見回しで構造物が動いて見える問題（実機報告）: 再生中の周回中心はプレイヤー
+{
+  const pc3d = require("./pc3d.js");
+  const fs2 = require("node:fs");
+  const objs = [
+    { name: "wall", role: "wall", x: 5, y: 0, z: -5 },
+    { name: "player", x: 2, y: 1, z: 3.6 },
+  ];
+  const t = pc3d.orbitTarget(objs, true, [0, 0.35, -0.2]);
+  check("見回し中心: 再生中はプレイヤー（名前player）",
+    t[0] === 2 && Math.abs(t[1] - 1.6) < 1e-9 && t[2] === 3.6);
+  const t2 = pc3d.orbitTarget(
+    [{ name: "hero", role: "player", x: -3, y: 0, z: 4 },
+     { name: "player", x: 9, y: 9, z: 9 }], true, [0, 0, 0]);
+  check("見回し中心: role=playerが名前playerより優先",
+    t2[0] === -3 && t2[2] === 4);
+  check("見回し中心: 編集時は指定の中心のまま（書き換えない）",
+    pc3d.orbitTarget(objs, false, [0, 0.35, -0.2])[2] === -0.2);
+  check("見回し中心: プレイヤーが居なければ指定の中心",
+    pc3d.orbitTarget([{ name: "wall", x: 1, y: 0, z: 1 }], true, [7, 8, 9])[0] === 7);
+  // 中心がプレイヤーなら、yawを変えても中心までの距離は一定で、
+  // 構造物（壁）の位置はカメラ操作で変わらない
+  const cam = { yaw: 0, pitch: 0.56, dist: 9.6 };
+  const wallBefore = JSON.stringify(objs[0]);
+  let distOk = true;
+  for (const yaw of [0, 1.2, 3.1, -2.4]) {
+    cam.yaw = yaw;
+    const eye = pc3d.orbitEye(cam, t);
+    const d = Math.hypot(eye[0] - t[0], eye[1] - t[1], eye[2] - t[2]);
+    if (Math.abs(d - 9.6) > 1e-9) distOk = false;
+  }
+  check("見回し: yawを変えても中心までの距離は一定・構造物は不動",
+    distOk && JSON.stringify(objs[0]) === wallBefore);
+  const html = fs2.readFileSync("./index.html", "utf8");
+  check("index.htmlにプレイヤー中心の見回しが埋め込まれている",
+    html.includes("orbitTarget(objects, hooks.playing(), hooks.camera.target)"));
+}
+
 console.log(failed ? `\n${failed}件 失敗` : "\n全部OK");
 process.exit(failed ? 1 : 0);

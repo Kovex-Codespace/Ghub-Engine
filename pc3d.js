@@ -82,6 +82,31 @@
     return { w: w, h: h };
   }
 
+  // 見回し（周回）カメラの中心。再生中（FPS以外）はプレイヤーを中心にする。
+  // 中心が原点に固定だと、ドラッグで見回したときに構造物が原点の周りを
+  // 公転して動いて見える（実機報告）。編集時は今まで通り指定の中心。
+  // プレイヤーは role が "player"、無ければ名前が "player" のもの。
+  function orbitTarget(objects, playing, fallback) {
+    if (playing && objects) {
+      var p = null;
+      for (var i = 0; i < objects.length; i++) {
+        if (objects[i].role === "player") { p = objects[i]; break; }
+        if (!p && objects[i].name === "player") p = objects[i];
+      }
+      if (p) return [p.x || 0, (p.y || 0) + 0.6, p.z || 0];
+    }
+    return fallback;
+  }
+  // 中心 target の周りを yaw/pitch/dist で回るカメラの目の位置
+  function orbitEye(cam, target) {
+    var cp = Math.cos(cam.pitch);
+    return [
+      target[0] + cam.dist * Math.sin(cam.yaw) * cp,
+      target[1] + cam.dist * Math.sin(cam.pitch),
+      target[2] + cam.dist * Math.cos(cam.yaw) * cp,
+    ];
+  }
+
   // canvas に PlayCanvas の画面を作る。
   // hooks: { objects(), assets(), selectedId(), playing(), camera, bounds(assetName),
   //          onError(msg, fatal), onRecovered() }
@@ -560,14 +585,8 @@
       return en;
     }
 
-    function cameraEye() {
-      var cam = hooks.camera;
-      var cp = Math.cos(cam.pitch);
-      return [
-        cam.target[0] + cam.dist * Math.sin(cam.yaw) * cp,
-        cam.target[1] + cam.dist * Math.sin(cam.pitch),
-        cam.target[2] + cam.dist * Math.cos(cam.yaw) * cp,
-      ];
+    function cameraEye(target) {
+      return orbitEye(hooks.camera, target || hooks.camera.target);
     }
 
     function clampNum(v, a, b) { return Math.max(a, Math.min(b, v)); }
@@ -630,9 +649,12 @@
         app.scene.fogEnd = 110;
         scenery.enabled = true;
       } else {
-        eye = cameraEye();
+        // 再生中はプレイヤー中心で見回す（構造物が公転して見えないように）。
+        // 編集時の中心（hooks.camera.target）は書き換えない
+        var target = orbitTarget(objects, hooks.playing(), hooks.camera.target);
+        eye = cameraEye(target);
         cameraEnt.setPosition(eye[0], eye[1], eye[2]);
-        cameraEnt.lookAt(hooks.camera.target[0], hooks.camera.target[1], hooks.camera.target[2]);
+        cameraEnt.lookAt(target[0], target[1], target[2]);
         cameraEnt.camera.fov = 52;
         Object.keys(guns).forEach(function (kind) { guns[kind].enabled = false; });
         flash.enabled = false;
@@ -877,6 +899,8 @@
     ensureEngine: ensureEngine,
     createView: createView,
     resizePlan: resizePlan,
+    orbitTarget: orbitTarget,
+    orbitEye: orbitEye,
     version: ENGINE_VERSION,
     source: function () { return engineSource; },
   };
